@@ -27,10 +27,11 @@ if __name__ == "__main__":
         int(part) for part in re.findall(r"\d+", item["runtime"])), reverse=True)
     device = next((device for device in candidates if device["state"] == "Booted"), candidates[0])
     print("Simulator: " + device["name"] + " / " + device["runtime"], flush=True)
-    print("::notice title=Simulator phase::Booting selected iPhone", flush=True)
-    if device["state"] != "Booted":
-        subprocess.run(["xcrun", "simctl", "boot", device["udid"]], check=True)
-    subprocess.run(["xcrun", "simctl", "bootstatus", device["udid"], "-b"], check=True, timeout=300)
+    # Keep the hosted Mac's simulator and compiler from competing for memory.
+    # The integration rebuild exceeded its 10-minute budget with the simulator
+    # already booted, even after the normal app had compiled successfully.
+    if device["state"] == "Booted":
+        subprocess.run(["xcrun", "simctl", "shutdown", device["udid"]], check=True, timeout=60)
     # Execute the same integration_test assertions inside the installed app.
     # Collect its completed test results without Flutter's stalled VM-port log
     # discovery. A missing, failing, or incomplete receipt fails the CI job.
@@ -38,7 +39,10 @@ if __name__ == "__main__":
     subprocess.run(["flutter", "build", "ios", "--simulator", "--debug", "--no-pub",
                     "--target", "integration_test/app_test.dart",
                     "--dart-define=INTEGRATION_TEST_SHOULD_REPORT_RESULTS_TO_NATIVE=false"],
-                   cwd=project, check=True, timeout=600)
+                   cwd=project, check=True, timeout=900)
+    print("::notice title=Simulator phase::Booting selected iPhone", flush=True)
+    subprocess.run(["xcrun", "simctl", "boot", device["udid"]], check=True, timeout=60)
+    subprocess.run(["xcrun", "simctl", "bootstatus", device["udid"], "-b"], check=True, timeout=300)
     app = project / "build/ios/iphonesimulator/Runner.app"
     with (project / "build/ios/iphonesimulator/Runner.app/Info.plist").open("rb") as handle:
         identifier = plistlib.load(handle)["CFBundleIdentifier"]
@@ -82,6 +86,11 @@ if __name__ == "__main__":
                 except subprocess.TimeoutExpired:
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait(timeout=10)
+            try:
+                subprocess.run(["xcrun", "simctl", "shutdown", device["udid"]],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+            except subprocess.TimeoutExpired:
+                print("Simulator shutdown timed out; assertion receipt remains authoritative", flush=True)
     if receipt is None or receipt.get("passed") is not True or len(receipt.get("tests", [])) != 1:
         print(log_path.read_text(errors="replace")[-12000:], flush=True)
         if receipt is not None:
