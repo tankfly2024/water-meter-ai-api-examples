@@ -27,12 +27,14 @@ if __name__ == "__main__":
         int(part) for part in re.findall(r"\d+", item["runtime"])), reverse=True)
     device = next((device for device in candidates if device["state"] == "Booted"), candidates[0])
     print("Simulator: " + device["name"] + " / " + device["runtime"], flush=True)
+    print("::notice title=Simulator phase::Booting selected iPhone", flush=True)
     if device["state"] != "Booted":
         subprocess.run(["xcrun", "simctl", "boot", device["udid"]], check=True)
     subprocess.run(["xcrun", "simctl", "bootstatus", device["udid"], "-b"], check=True, timeout=300)
     # Execute the same integration_test assertions inside the installed app.
     # Collect its completed test results without Flutter's stalled VM-port log
     # discovery. A missing, failing, or incomplete receipt fails the CI job.
+    print("::notice title=Simulator phase::Building integration fixture", flush=True)
     subprocess.run(["flutter", "build", "ios", "--simulator", "--debug", "--no-pub",
                     "--target", "integration_test/app_test.dart",
                     "--dart-define=INTEGRATION_TEST_SHOULD_REPORT_RESULTS_TO_NATIVE=false"],
@@ -42,6 +44,7 @@ if __name__ == "__main__":
         identifier = plistlib.load(handle)["CFBundleIdentifier"]
     subprocess.run(["xcrun", "simctl", "install", device["udid"], str(app)], check=True, timeout=120)
     print("Test application installed", flush=True)
+    print("::notice title=Simulator phase::Launching fixture and waiting for assertion receipt", flush=True)
     container = Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", device["udid"], identifier, "data"], text=True, timeout=60).strip())
     log_path = project / "build/simulator-fixture-console.txt"
     receipt = None
