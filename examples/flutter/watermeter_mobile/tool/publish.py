@@ -67,7 +67,8 @@ def publish(output):
     existing = request("GET", endpoint + "?per_page=100")
     if any(item["tag_name"] == tag for item in existing):
         raise SystemExit("A release for this commit already exists; no assets overwritten")
-    body = """## WaterMeter Mobile 0.1.0 — Android and iOS testing preview
+    version = next(line.split(":", 1)[1].strip().split("+")[0] for line in (Path(__file__).resolve().parents[1] / "pubspec.yaml").read_text().splitlines() if line.startswith("version:"))
+    body = f"""## WaterMeter Mobile {version} — Android and iOS testing preview
 
 Visit [watermeterai.com](https://watermeterai.com/) to try water meter recognition. [Register for free](https://watermeterai.com/en/login?flow=register), then [create an API key for free](https://watermeterai.com/en/api-keys). Ordinary free accounts include **20 recognitions per day**, shared with the website and all clients; actual account policies apply.
 
@@ -78,12 +79,12 @@ Visit [watermeterai.com](https://watermeterai.com/) to try water meter recogniti
 - **Source ZIP:** generated native Android/iOS projects, Dart source, dependency lockfiles, and tests. Flutter/Android/Xcode tools ran in the cloud, not on the user's PC.
 - **Screenshots:** actual simulator screenshots of the explicitly marked offline demo, with preset values. They are not production recognition evidence.
 
-Shared flow: select/capture photo → explicitly upload to the public API → inspect AI result → save a separate user-confirmed reading. API keys stay in process memory; the local session stores task IDs and readings without keys or photo bytes. Unknown uploads are never automatically repeated; review website history before clearing them. JPEG/PNG/WEBP up to 20 MB; HEIC may require JPEG export.
+Shared flow: select/capture photo → explicitly upload to the public API → inspect AI result → save a separate user-confirmed reading. The public shared demo key is prefilled in plain text on both platforms. Personal keys stay in process memory, and selected photos and reading history are stored in the app private directory without personal keys. Unknown uploads are never automatically repeated; review website history before clearing them. JPEG/PNG/WEBP up to 20 MB; HEIC may require JPEG export.
 
-Automated mock API/widget tests and simulator integration run passed before this release. Production API recognition requires a dedicated account/key and is not claimed as verified. See [English instructions](https://github.com/tankfly2024/water-meter-ai-api-examples/tree/main/examples/flutter/watermeter_mobile) or [中文说明](https://github.com/tankfly2024/water-meter-ai-api-examples/blob/main/examples/flutter/watermeter_mobile/README.zh-CN.md).
+Automated mock API/widget tests and simulator integration run passed before this release. The shared demo account is available for public examples; cloud CI uses mock recognition and does not verify live service accuracy. See [English instructions](https://github.com/tankfly2024/water-meter-ai-api-examples/tree/main/examples/flutter/watermeter_mobile) or [中文说明](https://github.com/tankfly2024/water-meter-ai-api-examples/blob/main/examples/flutter/watermeter_mobile/README.zh-CN.md).
 """
     release = request("POST", endpoint, {"tag_name": tag, "target_commitish": os.environ["GITHUB_SHA"],
-        "name": "WaterMeter Mobile 0.1.0 — Android and iOS preview", "body": body,
+        "name": f"WaterMeter Mobile {version} — Android and iOS preview", "body": body,
         "draft": True, "prerelease": True, "make_latest": "false"})
     upload = release["upload_url"].split("{")[0]
     for path in assets:

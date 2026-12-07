@@ -38,6 +38,20 @@ String? acceptedReading(Map<String, dynamic> result) {
 bool validReading(String value) => RegExp(r'^\d+(\.\d+)?$').hasMatch(value) &&
     (double.tryParse(value)?.isFinite ?? false);
 
+List<String> qualityReasons(Map<String, dynamic> result) {
+  final summary = result['result_summary'] is Map ? result['result_summary'] as Map : {};
+  final quality = summary['quality'] is Map ? summary['quality'] as Map :
+      (result['quality'] is Map ? result['quality'] as Map : {});
+  final values = <String>{};
+  for (final raw in [quality['reasons'], quality['warnings'], summary['warnings']]) {
+    if (raw is List) {
+      values.addAll(raw.whereType<String>().where((v) => RegExp(r'^[a-zA-Z0-9_.:-]{1,120}$').hasMatch(v)));
+    }
+  }
+  if (values.isEmpty && acceptedReading(result) == null) values.add('no_accepted_reading');
+  return values.toList();
+}
+
 class MeterApi {
   final String _key;
   final http.Client _client;
@@ -60,7 +74,8 @@ class MeterApi {
       final response = await _client.send(request).timeout(timeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         await response.stream.drain<void>().timeout(timeout);
-        throw ApiFailure(response.statusCode == 401 ? 'auth' : 'http', status: response.statusCode,
+        final kind = {401: 'auth', 403: 'forbidden', 409: 'service_wait', 429: 'rate_limit', 503: 'service_wait'}[response.statusCode] ?? 'http';
+        throw ApiFailure(kind, status: response.statusCode,
             retryAfter: Duration(seconds: (int.tryParse(response.headers['retry-after'] ?? '') ?? 2).clamp(1, 120).toInt()));
       }
       final chunks = <int>[];

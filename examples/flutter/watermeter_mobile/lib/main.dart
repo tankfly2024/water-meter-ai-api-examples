@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -7,6 +7,8 @@ import 'api.dart';
 import 'controller.dart';
 import 'session.dart';
 import 'strings.dart';
+import 'demo_config.dart';
+import 'mobile_tools.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,44 +25,67 @@ Future<void> main() async {
 
 typedef PhotoPicker = Future<Uint8List?> Function(bool camera);
 typedef LinkOpener = Future<void> Function(Uri url);
+typedef LostPhotoLoader = Future<Uint8List?> Function();
 
 class WaterMeterApp extends StatefulWidget {
   final MeterController controller;
   final PhotoPicker? photoPicker;
   final LinkOpener? linkOpener;
-  const WaterMeterApp({super.key, required this.controller, this.photoPicker, this.linkOpener});
+  final LostPhotoLoader? lostPhotoLoader;
+  final bool autoConnectDemo;
+  const WaterMeterApp({super.key, required this.controller, this.photoPicker, this.linkOpener, this.lostPhotoLoader,
+    this.autoConnectDemo = true});
   @override
   State<WaterMeterApp> createState() => _WaterMeterAppState();
 }
 
 class _WaterMeterAppState extends State<WaterMeterApp> with WidgetsBindingObserver {
   bool chinese = false;
-  final _keyInput = TextEditingController();
+  bool _keyEdited = false;
+  final _keyInput = TextEditingController(text: demoApiKey);
   final _readingInput = TextEditingController();
   String? _lastReading;
+  String? _lastRecordId;
+  bool _recoveringPhoto = false;
   MeterController get c => widget.controller;
   Words get w => Words(chinese);
+  Future<void> _connectKey(String value, {bool demo = false}) async {
+    await c.connect(value, demo: demo);
+    if (mounted && c.connected) {
+      setState(() => _keyEdited = _keyInput.text.trim() != value.trim());
+    }
+  }
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     c.addListener(_updateReading);
     _updateReading();
+    c.onCompleted = (record) => MobileTools.notify(w['completionTitle'],
+      record.aiReading == null ? w['recognition_help'] : '${w['ai']}: ${record.aiReading}');
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (widget.autoConnectDemo && demoApiKey.isNotEmpty && !c.connected) {
+        if (!c.pending || c.session.keyMode == 'demo') await _connectKey(demoApiKey, demo: true);
+        if (c.canResume) await c.resume();
+      }
+      await _recoverPhoto();
+    });
   }
   void _updateReading() {
-    if (_lastReading != c.session.aiReading) {
+    if (_lastRecordId != c.session.recordId || _lastReading != c.session.aiReading) {
+      _lastRecordId = c.session.recordId;
       _lastReading = c.session.aiReading;
       _readingInput.text = c.session.confirmedReading ?? c.session.aiReading ?? '';
     }
   }
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) c.pause();
+    c.setForeground(state == AppLifecycleState.resumed);
   }
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    c.removeListener(_updateReading); c.pause();
+    c.removeListener(_updateReading); c.onCompleted = null; c.pause();
     _keyInput.dispose(); _readingInput.dispose(); super.dispose();
   }
 
@@ -83,8 +108,58 @@ class _WaterMeterAppState extends State<WaterMeterApp> with WidgetsBindingObserv
         imageQuality: 90, maxWidth: 2400, requestFullMetadata: false);
       if (file != null) bytes = await file.readAsBytes();
     }
-    if (bytes != null) await c.selectImage(bytes);
+    if (bytes != null) await c.selectImage(await MobileTools.preparePhoto(bytes));
   }, fallback: 'cameraError');
+
+  Future<void> _recoverPhoto() async {
+    if (_recoveringPhoto || !c.canPick || (widget.photoPicker != null && widget.lostPhotoLoader == null)) return;
+    _recoveringPhoto = true;
+    try {
+      if (widget.lostPhotoLoader != null) {
+        final recovered = await widget.lostPhotoLoader!();
+        if (mounted && c.canPick && recovered != null) {
+          await c.selectImage(await MobileTools.preparePhoto(recovered)); c.message = 'photoRecovered'; c.changed();
+        }
+        return;
+      }
+      final response = await ImagePicker().retrieveLostData();
+      if (!mounted || !c.canPick || response.isEmpty) return;
+      if (response.files?.isNotEmpty ?? false) {
+        await c.selectImage(await MobileTools.preparePhoto(await response.files!.first.readAsBytes()));
+        c.message = 'photoRecovered'; c.changed();
+      } else if (response.exception != null) { c.message = 'cameraError'; c.changed(); }
+    } on MissingPluginException { /* Desktop widget tests do not have a native picker. */ }
+    catch (_) { if (mounted) { c.message = 'cameraError'; c.changed(); } }
+    finally { _recoveringPhoto = false; }
+  }
+
+  Future<void> _history() async {
+    final records = await c.store.history();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(context: navigatorKey.currentContext!, isScrollControlled: true,
+      builder: (context) => SafeArea(child: SizedBox(height: MediaQuery.sizeOf(context).height * .8,
+        child: Column(children: [Padding(padding: const EdgeInsets.all(16), child: Row(children: [
+          Expanded(child: Text(w['historyTitle'], style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
+          TextButton(onPressed: records.isEmpty ? null : () => _action(() => MobileTools.exportCsv(historyCsv(records)), fallback: 'exportError'), child: Text(w['exportCsv'])),
+        ])), Expanded(child: records.isEmpty ? Center(child: Text(w['historyEmpty'])) : ListView(children: [
+          for (final record in records) ListTile(title: Text('${record.demo || record.keyMode == 'demo' ? 'DEMO · ' : ''}${record.confirmedReading ?? record.aiReading ?? w['noReading']}'),
+            subtitle: Text('${record.createdAt}\n${w['ai']}: ${record.aiReading ?? '—'} · ${w['confirmed']}: ${record.confirmedReading ?? '—'}'),
+            isThreeLine: true, onTap: () async {
+              final photo = record.digest == null ? null : await c.store.loadImage(record.digest!);
+              if (!context.mounted) return;
+              await showDialog<void>(context: context, builder: (dialog) => AlertDialog(title: Text(w['review']),
+                content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (photo != null) InteractiveViewer(child: Image.memory(photo, height: 220)) else Text(w['photoUnavailable']),
+                  Text('${w['ai']}: ${record.aiReading ?? '—'}'), Text('${w['confirmed']}: ${record.confirmedReading ?? '—'}'),
+                  if (record.completedTaskId != null) SelectableText('ID: ${record.completedTaskId}'),
+                  for (final reason in record.reasons) Text(w.reason(reason)),
+                ])), actions: [TextButton(onPressed: () => Navigator.pop(dialog), child: Text(w['close']))]));
+            }),
+        ]))]),
+      )));
+  }
+
+  final navigatorKey = GlobalKey<NavigatorState>();
 
   Future<void> _recover(BuildContext pageContext) async {
     var checked = false;
@@ -125,6 +200,7 @@ class _WaterMeterAppState extends State<WaterMeterApp> with WidgetsBindingObserv
 
   @override
   Widget build(BuildContext context) => MaterialApp(
+    navigatorKey: navigatorKey,
     title: 'WaterMeter Mobile', debugShowCheckedModeBanner: false,
     locale: Locale(chinese ? 'zh' : 'en'),
     supportedLocales: const [Locale('en'), Locale('zh')],
@@ -134,7 +210,7 @@ class _WaterMeterAppState extends State<WaterMeterApp> with WidgetsBindingObserv
       inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder())),
     home: AnimatedBuilder(animation: c, builder: (context, _) => RepaintBoundary(
       key: const Key('app-surface'), child: Scaffold(
-      appBar: AppBar(title: Text(w['title']), actions: [TextButton(key: const Key('language'),
+      appBar: AppBar(title: Text(w['title']), actions: [IconButton(key: const Key('records'), onPressed: () => _action(_history), icon: const Icon(Icons.history)), TextButton(key: const Key('language'),
         onPressed: () => setState(() => chinese = !chinese), child: Text(chinese ? 'English' : '中文'))]),
       body: SafeArea(child: Align(alignment: Alignment.topCenter, child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 680), child: ListView(padding: const EdgeInsets.all(12), children: [
@@ -151,13 +227,18 @@ class _WaterMeterAppState extends State<WaterMeterApp> with WidgetsBindingObserv
               const SizedBox(height: 5), Text(w['shared'], style: const TextStyle(color: Colors.white70, fontSize: 12)),
             ])),
           _section([_heading(w['account']),
-            TextField(key: const Key('api-key'), controller: _keyInput, obscureText: true,
-              autocorrect: false, enableSuggestions: false, enabled: !c.busy,
-              decoration: InputDecoration(labelText: w['keyLabel'])), _gap(),
+            TextField(key: const Key('api-key'), controller: _keyInput, minLines: 2, maxLines: 3,
+              autocorrect: false, enableSuggestions: false,
+              onChanged: (_) => setState(() => _keyEdited = true),
+              decoration: InputDecoration(labelText: w['keyLabel'], helperText: w['keyEditHelp'], helperMaxLines: 2)), _gap(),
             FilledButton.tonal(key: const Key('connect'), onPressed: c.busy ? null : () async {
-              await c.connect(_keyInput.text); if (c.connected) _keyInput.clear();
+               await _connectKey(_keyInput.text, demo: demoApiKey.isNotEmpty && _keyInput.text.trim() == demoApiKey);
+               if (c.canResume) await c.resume();
             }, child: Text(w['connect'])),
-            _gap(), Text(w[c.connected ? 'connected' : 'keyHint'], style: const TextStyle(fontSize: 12)),
+            _gap(), Text(w[_keyEdited ? 'keyEdited' : c.connected ? 'connected' : 'keyHint'], style: const TextStyle(fontSize: 12)),
+            if (demoApiKey.isNotEmpty) ...[_gap(), Text(c.demoConnected || !c.connected ? '$demoKeyLabel · ${w['sharedDemo']}' : w['personalKey']), TextButton(key: const Key('demo-key'), onPressed: c.busy ? null : () async {
+              _keyInput.text = demoApiKey; await _connectKey(demoApiKey, demo: true);
+            }, child: Text('${w['useDemoKey']} ($demoKeyLabel)'))],
           ]),
           _section([_heading(w['capture']), Wrap(spacing: 8, runSpacing: 8, children: [
             OutlinedButton.icon(key: const Key('camera'), onPressed: c.canPick ? () => _choose(true) : null,
@@ -173,15 +254,21 @@ class _WaterMeterAppState extends State<WaterMeterApp> with WidgetsBindingObserv
                   errorBuilder: (_, _, _) => Center(child: Text(w['image_type']))))),
             if (c.session.demo) ...[_gap(), Text(w['demoLabel'], style: const TextStyle(color: Colors.deepOrange, fontWeight: FontWeight.w700))],
             _gap(), Text(w['uploadNotice'], style: const TextStyle(fontSize: 12)), _gap(),
-            FilledButton.icon(key: const Key('recognize'), onPressed: c.canSubmit ? c.recognize : null,
-              icon: const Icon(Icons.document_scanner_outlined), label: Text(w['recognize'])),
+            FilledButton.icon(key: const Key('recognize'), onPressed: c.canSubmit && !_keyEdited ? c.recognize : null,
+              icon: const Icon(Icons.document_scanner_outlined), label: Text(w[c.canRetry ? 'retry' : 'recognize'])),
+             if (c.canRetry) Text(w['retry_available'], style: const TextStyle(fontSize: 12)),
             if (c.pending) ...[_gap(), FilledButton.tonal(key: const Key('resume'),
-              onPressed: c.connected && !c.busy ? c.resume : null, child: Text(w['resume']))],
+               onPressed: c.canResume && !c.busy ? c.resume : null, child: Text(w['resume']))],
             if (c.busy) ...[_gap(), const LinearProgressIndicator(),
               if (c.session.phase != 'submitting') TextButton(onPressed: c.pause, child: Text(w['pause']))],
             _gap(), Text(w[c.session.phase], key: const Key('phase'), style: const TextStyle(fontWeight: FontWeight.w600)),
+            if (c.pending && c.waitHint.isNotEmpty) ...[_gap(), Text(w[c.waitHint])],
+            if (c.pending && c.lastCheckedAt != null) Text(
+              '${w['queryTime']}: ${c.querySeconds}s · ${w['lastCheck']}: ${c.lastCheckedAt!.toLocal().toIso8601String().substring(11, 19)}',
+              style: const TextStyle(fontSize: 12)),
             if (c.message.isNotEmpty) ...[_gap(), Text(w[c.message], key: const Key('message'),
               style: TextStyle(color: Colors.red.shade800))],
+             if (c.session.reasons.isNotEmpty) ...[_gap(), for (final reason in c.session.reasons) Text(w.reason(reason))],
             if (c.session.uncertain || c.pending) ...[
               TextButton(onPressed: () => _link(), child: Text(w['history'])),
               TextButton(key: const Key('recover'), onPressed: c.busy ? null : () => _recover(context), child: Text(w['reset'])),
@@ -197,7 +284,11 @@ class _WaterMeterAppState extends State<WaterMeterApp> with WidgetsBindingObserv
             _gap(), Text('${w['confirmed']}: ${c.session.confirmedReading ?? '—'}', key: const Key('confirmed-reading')),
             _gap(), Text(w['reviewHint'], style: const TextStyle(fontSize: 12)),
           ]),
-          _quota(), Padding(padding: const EdgeInsets.all(12), child: Column(children: [
+           _quota(), TextButton(key: const Key('enable-notifications'), onPressed: () => _action(() async {
+             final enabled = await MobileTools.requestNotifications(); c.message = enabled ? 'notificationsEnabled' : 'notificationsUnavailable'; c.changed();
+           }, fallback: 'notificationsUnavailable'), child: Text(w['enableNotifications'])),
+           Text(w['backgroundHint'], textAlign: TextAlign.center, style: const TextStyle(fontSize: 12)),
+           Padding(padding: const EdgeInsets.all(12), child: Column(children: [
             Text(w['footer'], textAlign: TextAlign.center, style: const TextStyle(fontSize: 12)), _gap(),
             Text(w['validation'], textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600)),
           ])),

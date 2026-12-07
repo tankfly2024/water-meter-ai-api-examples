@@ -11,23 +11,37 @@ class MeterController extends ChangeNotifier {
   final ApiFactory apiFactory;
   final Duration pollInterval, pollTimeout;
   MeterSession session = MeterSession();
+  List<MeterSession> history = [];
   Map<String, dynamic> quota = {};
   MeterApi? _api;
   Uint8List? image;
   String? imageDigest;
   String message = '';
+  String waitHint = '';
+  DateTime? lastCheckedAt;
+  int querySeconds = 0;
   bool busy = false, connected = false, _paused = false, _disposed = false;
+  bool foreground = true, _manualPaused = false;
+  bool demoConnected = false;
+  Future<void> Function(MeterSession)? onCompleted;
   MeterController(this.store, {ApiFactory? apiFactory, this.pollInterval = const Duration(seconds: 2),
     this.pollTimeout = const Duration(seconds: 120)}) : apiFactory = apiFactory ?? ((key) => MeterApi(key));
   bool get pending => session.taskId != null;
+  bool get canResume => connected && pending && session.keyMode == (demoConnected ? 'demo' : 'personal') && !session.uncertain;
   bool get canPick => !busy && !pending && !session.uncertain;
-  bool get canSubmit => connected && canPick && !session.demo && image != null && imageDigest != session.digest;
+  bool get canRetry => session.terminal && session.aiReading == null && !session.demo && !pending && !session.uncertain;
+  bool get canSubmit => connected && canPick && !session.demo && image != null &&
+      (session.phase == 'idle' || imageDigest != session.digest || canRetry);
   void changed() { if (!_disposed) notifyListeners(); }
-  Future<void> initialize() async { session = await store.load(); changed(); }
-  Future<void> _save() => store.save(session);
+  Future<void> initialize() async {
+    session = await store.load(); history = await store.history();
+    if (session.digest != null) { image = await store.loadImage(session.digest!); imageDigest = session.digest; }
+    changed();
+  }
+  Future<void> _save() async { await store.save(session); history = await store.history(); }
   void _fail(Object error) { message = error is ApiFailure ? error.kind : 'storage'; }
 
-  Future<void> connect(String key) async {
+  Future<void> connect(String key, {bool demo = false}) async {
     if (busy) return;
     busy = true; connected = false; message = ''; changed();
     MeterApi? candidate;
@@ -35,7 +49,8 @@ class MeterController extends ChangeNotifier {
       candidate = apiFactory(key);
       final value = await candidate.quota();
       _api?.close(); _api = candidate; candidate = null;
-      connected = true; quota = value;
+      connected = true; quota = value; demoConnected = demo;
+      if (pending && !canResume) message = 'key_mismatch';
     } catch (error) { _fail(error); }
     finally { candidate?.close(); busy = false; changed(); }
   }
@@ -44,9 +59,10 @@ class MeterController extends ChangeNotifier {
     if (!canPick) throw const ApiFailure('busy');
     imageExtension(bytes);
     final digest = sha256.convert(bytes).toString();
+    await store.saveImage(digest, bytes);
     image = bytes; imageDigest = digest; message = '';
-    if (session.digest != digest || session.demo) { session = MeterSession(); await _save(); }
-    else { message = 'duplicate'; }
+    if (session.digest != digest || session.demo) { session = MeterSession(digest: digest); await _save(); }
+    else { message = session.phase == 'idle' ? '' : canRetry ? 'retry_available' : 'duplicate'; }
     changed();
   }
 
@@ -59,8 +75,8 @@ class MeterController extends ChangeNotifier {
 
   Future<void> recognize() async {
     if (!canSubmit) return;
-    busy = true; _paused = false; message = ''; changed();
-    session = MeterSession(phase: 'submitting', digest: imageDigest);
+    busy = true; _paused = false; _manualPaused = false; message = ''; changed();
+    session = MeterSession(phase: 'submitting', digest: imageDigest, keyMode: demoConnected ? 'demo' : 'personal');
     try {
       // Persist the uncertain upload marker before sending any image bytes.
       await _save(); changed();
@@ -69,7 +85,6 @@ class MeterController extends ChangeNotifier {
       } on ApiFailure catch (error) {
         final rejected = [400, 401, 403, 409, 413, 415, 422, 429].contains(error.status);
         session.phase = rejected ? 'failed' : 'uncertain'; session.uncertain = !rejected;
-        if (rejected) session.digest = null;
         if (error.status == 401) connected = false;
         await _save(); rethrow;
       }
@@ -80,17 +95,24 @@ class MeterController extends ChangeNotifier {
   }
 
   Future<void> resume() async {
-    if (busy || !connected || !pending || session.uncertain) return;
-    busy = true; _paused = false; message = ''; changed();
+    if (busy || !canResume) return;
+    busy = true; _paused = false; _manualPaused = false; message = ''; changed();
     try { await _poll(); }
     catch (error) { _fail(error); }
     finally { busy = false; changed(); }
   }
 
-  void pause() { _paused = true; }
+  void pause() { _paused = true; _manualPaused = true; }
+
+  void setForeground(bool value) {
+    foreground = value;
+    if (value && canResume && !busy && !_manualPaused) unawaited(resume());
+  }
 
   Future<void> _poll() async {
-    final deadline = DateTime.now().add(pollTimeout);
+    final started = DateTime.now();
+    final deadline = started.add(pollTimeout);
+    waitHint = ''; lastCheckedAt = null; querySeconds = 0;
     while (!_paused && !_disposed && DateTime.now().isBefore(deadline)) {
       Map<String, dynamic> result;
       try { result = await _api!.task(session.taskId!); }
@@ -104,20 +126,35 @@ class MeterController extends ChangeNotifier {
         if (error.status == 401) connected = false;
         session.phase = 'pending'; await _save(); rethrow;
       }
+      lastCheckedAt = DateTime.now();
+      querySeconds = lastCheckedAt!.difference(started).inSeconds;
       final phase = result['status']?.toString();
       if (['done', 'failed', 'canceled'].contains(phase)) {
-        session.phase = phase == 'done' ? 'done' : 'failed'; session.taskId = null;
+        waitHint = ''; message = '';
+        session.phase = phase == 'done' ? 'done' : 'failed';
+        session.completedTaskId = session.taskId; session.taskId = null;
+        session.completedAt = DateTime.now().toUtc().toIso8601String();
         session.aiReading = phase == 'done' ? acceptedReading(result) : null;
+        session.reasons = qualityReasons(result);
+        if (phase != 'done' && session.reasons.isEmpty) session.reasons = ['task_failed'];
+        if (session.aiReading == null) message = 'recognition_help';
         session.source = result['result_source'] is String ? result['result_source'] as String : null;
         await _save(); changed();
         try { quota = await _api!.quota(); }
         on ApiFailure { message = 'quota_refresh'; }
+        if (!foreground && onCompleted != null) {
+          try { await onCompleted!(session.copy()); } catch (_) { /* Notification failures never invalidate readings. */ }
+        }
         return;
       }
-      session.phase = ['queued', 'running', 'waiting_ai'].contains(phase) ? phase! : 'running';
+      session.phase = ['queued', 'running', 'waiting_ai'].contains(phase) ? phase! : 'pending';
+      waitHint = phase == 'waiting_ai'
+          ? (result['ai_online'] == false ? 'ai_offline' : 'ai_wait')
+          : phase == 'queued' ? 'queue_wait' : phase == 'running' ? '' : 'status_wait';
       await _save(); changed();
       await Future<void>.delayed(pollInterval);
     }
+    message = _paused ? 'query_paused' : 'query_timeout';
     session.phase = 'pending'; await _save(); changed();
   }
 

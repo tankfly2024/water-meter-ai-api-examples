@@ -13,6 +13,7 @@ import 'package:watermeter_mobile/strings.dart';
 class FakeService {
   int posts = 0, gets = 0, limit = 20, submitStatus = 200;
   bool brokenSubmit = false, failedQuality = false, quotaFailure = false;
+  bool aiOffline = false;
   final MemorySessionStore store;
   FakeService(this.store);
   Future<http.Response> call(http.Request request) async {
@@ -26,6 +27,8 @@ class FakeService {
       return http.Response('{"task_id":"mobile-1"}', submitStatus);
     }
     gets++;
+    if (aiOffline) return http.Response(jsonEncode({'status': 'waiting_ai', 'ai_online': false,
+      'error_message': 'AI offline, waiting to retry'}), 200);
     return http.Response(jsonEncode({'status': 'done', 'final_reading': '00123.45',
       'result_summary': {'quality': {'status': failedQuality ? 'unreadable' : 'accepted'}}}), 200);
   }
@@ -71,6 +74,31 @@ void main() {
     expect(c.session.phase, 'pending'); expect(service.posts, 1); c.dispose();
     final restored = create(store, service); await restored.initialize(); expect(restored.connected, isFalse);
     await restored.connect('fixture-key'); await restored.resume(); expect(service.posts, 1); expect(service.gets, 1); restored.dispose();
+  });
+  test('offline service explains waiting; pause and continue never upload again', () async {
+    final store = MemorySessionStore(); final service = FakeService(store)..aiOffline = true;
+    final c = MeterController(store, apiFactory: service.api, pollInterval: Duration.zero);
+    final observed = Completer<void>();
+    c.addListener(() {
+      if (c.waitHint == 'ai_offline' && !observed.isCompleted) {
+        observed.complete(); c.pause();
+      }
+    });
+    await c.connect('fixture-key'); await c.selectImage(image); await c.recognize();
+    expect(observed.isCompleted, isTrue); expect(c.session.taskId, 'mobile-1');
+    expect(c.lastCheckedAt, isNotNull); expect(c.message, 'query_paused'); expect(c.busy, isFalse);
+    service.aiOffline = false; await c.resume();
+    expect(c.session.aiReading, '00123.45'); expect(c.waitHint, isEmpty);
+    expect(c.message, isEmpty); expect(service.posts, 1); c.dispose();
+  });
+  test('polling budget releases the spinner and preserves the original task', () async {
+    final store = MemorySessionStore(); final service = FakeService(store)..aiOffline = true;
+    final c = MeterController(store, apiFactory: service.api,
+      pollInterval: const Duration(milliseconds: 3), pollTimeout: const Duration(milliseconds: 10));
+    await c.connect('fixture-key'); await c.selectImage(image); await c.recognize();
+    expect(c.message, 'query_timeout'); expect(c.busy, isFalse);
+    expect(c.waitHint, 'ai_offline'); expect(c.session.taskId, 'mobile-1');
+    expect(c.canSubmit, isFalse); expect(service.posts, 1); c.dispose();
   });
   test('a crash marker becomes uncertain, and local data contains no key', () async {
     final store = MemorySessionStore(); await store.save(MeterSession(phase: 'submitting', digest: 'fixture-digest'));

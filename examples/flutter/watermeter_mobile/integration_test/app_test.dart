@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:watermeter_mobile/api.dart';
 import 'package:watermeter_mobile/controller.dart';
 import 'package:watermeter_mobile/main.dart';
+import 'package:watermeter_mobile/mobile_tools.dart';
 import 'package:watermeter_mobile/session.dart';
 
 void main() {
@@ -33,7 +35,7 @@ void main() {
         return http.Response('{"status":"done","final_reading":"00123.45"}', 200);
       })));
     final png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
-    await tester.pumpWidget(WaterMeterApp(controller: c, photoPicker: (_) async => png, linkOpener: (_) async {}));
+    await tester.pumpWidget(WaterMeterApp(controller: c, autoConnectDemo: false, photoPicker: (_) async => png, linkOpener: (_) async {}));
     Future<void> frames() async {
       for (var attempt = 0; attempt < 100; attempt++) {
         await tester.pump(const Duration(milliseconds: 100));
@@ -56,6 +58,9 @@ void main() {
       await tester.ensureVisible(find.byKey(Key(key))); await frames();
       await tester.tap(find.byKey(Key(key))); await frames();
     }
+    // Exercise the real Swift channel, without claiming this PNG verifies HEIC.
+    final jpeg = await tester.runAsync(() => MobileTools.channel.invokeMethod<Uint8List>('convertHeic', png));
+    expect(jpeg, isNotNull); expect(imageExtension(jpeg!), 'jpg');
     await tap('demo');
     await screenshot('demo-en');
     await tester.tap(find.byKey(const Key('language'))); await frames();
@@ -63,6 +68,8 @@ void main() {
     await tester.scrollUntilVisible(find.byKey(const Key('api-key')), -180, scrollable: find.byType(Scrollable).first);
     await frames();
     await tester.enterText(find.byKey(const Key('api-key')), 'fixture-key'); await tap('connect');
+    final keyField = tester.widget<TextField>(find.byKey(const Key('api-key')));
+    expect(keyField.obscureText, isFalse); expect(keyField.controller!.text, 'fixture-key');
     await tap('gallery'); await tap('recognize');
     expect(posts, 1); expect(c.session.aiReading, '00123.45');
     await tester.scrollUntilVisible(find.byKey(const Key('review-input')), 180, scrollable: find.byType(Scrollable).first);
