@@ -17,6 +17,12 @@ import 'package:watermeter_mobile/session.dart';
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  // A simulator can enable platform accessibility after testWidgets records its
+  // initial handle count (flutter/flutter#18015). Keep semantics ON throughout
+  // this fixture so the platform handle is already present at that baseline.
+  // Test-owned handles must still be disposed; the framework check stays active.
+  setUpAll(() { binding.platformDispatcher.semanticsEnabledTestValue = true; });
+  tearDownAll(binding.platformDispatcher.clearSemanticsEnabledTestValue);
   tearDownAll(() async {
     final directory = await getTemporaryDirectory();
     final passed = binding.results.length == 1 && binding.failureMethodsDetails.isEmpty &&
@@ -78,6 +84,8 @@ void main() {
     expect(c.session.confirmedReading, '00123.46'); expect(c.session.aiReading, '00123.45');
     expect(jsonEncode(store.value), isNot(contains('fixture-key')));
     expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink()); c.dispose();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 500)); c.dispose();
   });
 }
