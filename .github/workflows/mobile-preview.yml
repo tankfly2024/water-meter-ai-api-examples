@@ -60,14 +60,22 @@ jobs:
         run: python3 examples/flutter/watermeter_mobile/tool/bootstrap.py --target "$RUNNER_TEMP/watermeter-mobile"
       - name: Analyze and run mock API and widget tests
         run: python3 examples/flutter/watermeter_mobile/tool/check.py --project "$RUNNER_TEMP/watermeter-mobile"
-      - name: Compile iOS simulator app
-        run: python3 examples/flutter/watermeter_mobile/tool/check.py --project "$RUNNER_TEMP/watermeter-mobile" --run flutter build ios --simulator --debug
+      - name: Test simulator runner failure handling
+        run: python3 -m unittest discover -s examples/flutter/watermeter_mobile/tool -p 'test_run_simulator.py' -v
       - name: Run mock workflow on an iPhone simulator
         run: |
           mkdir -p "$RUNNER_TEMP/mobile-artifacts/screenshots"
-          python3 examples/flutter/watermeter_mobile/tool/check.py --project "$RUNNER_TEMP/watermeter-mobile" --run python3 "$GITHUB_WORKSPACE/examples/flutter/watermeter_mobile/tool/run_simulator.py" --project "$RUNNER_TEMP/watermeter-mobile"
+          python3 -u examples/flutter/watermeter_mobile/tool/run_simulator.py --project "$RUNNER_TEMP/watermeter-mobile"
         env:
           WM_SCREENSHOT_DIR: ${{ runner.temp }}/mobile-artifacts/screenshots
+          WM_DIAGNOSTIC_DIR: ${{ runner.temp }}/mobile-ios-diagnostics
+      - name: Preserve iOS stage logs and native assertion receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ios-simulator-diagnostics
+          path: ${{ runner.temp }}/mobile-ios-diagnostics/
+          if-no-files-found: warn
       - name: Build unsigned iOS simulator app and full source bundle
         working-directory: ${{ runner.temp }}/watermeter-mobile
         run: |
