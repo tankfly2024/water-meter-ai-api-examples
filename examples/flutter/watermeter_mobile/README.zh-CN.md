@@ -56,3 +56,7 @@ flutter build ios --simulator --debug
 - 安卓启动会找回系统回收期间遗失的相机结果，先预览再由用户上传。iOS通过Swift通道进行本机JPEG转换和可选完成提醒；云端iPhone模拟器以PNG转JPEG验证通道，不等于HEIC真机格式或相机权限已验收。
 - 两端默认使用同一个公开演示Key；可用`WATERMETER_DEMO_API_KEY`及`WATERMETER_DEMO_LABEL`构建参数覆盖，例如`flutter build ios --simulator --debug --dart-define-from-file=/private/mobile-demo.defines.json`。不把个人或管理员Key预置进安装包。自动化测试关闭默认自动连接或使用模拟传输，不访问生产识别API。
 - 安卓调试包使用`.preview`后缀，与原程序并列安装，不卸载或读取原应用沙箱。旧记录迁移用于同一包名的数据升级。已有0.1版发布包不自动包含本次源码改进。
+
+### 任务等待提示（0.2.2）
+
+APP按已确认的排队、资源等待、服务准备和处理阶段说明状态；超过60秒增加等待提示，不重新上传。重开沿用原任务计时，过期状态显示未知；两分钟查询上限只停止查询，服务器任务仍保留。公开文案不展示内部诊断信息。

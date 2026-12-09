@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
@@ -47,6 +48,7 @@ class _WaterMeterAppState extends State<WaterMeterApp> with WidgetsBindingObserv
   String? _lastReading;
   String? _lastRecordId;
   bool _recoveringPhoto = false;
+  Timer? _feedbackClock;
   MeterController get c => widget.controller;
   Words get w => Words(chinese);
   Future<void> _connectKey(String value, {bool demo = false}) async {
@@ -60,6 +62,9 @@ class _WaterMeterAppState extends State<WaterMeterApp> with WidgetsBindingObserv
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     c.addListener(_updateReading);
+    _feedbackClock = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && c.pending) setState(() {});
+    });
     _updateReading();
     c.onCompleted = (record) => MobileTools.notify(w['completionTitle'],
       record.aiReading == null ? w['recognition_help'] : '${w['ai']}: ${record.aiReading}');
@@ -85,6 +90,7 @@ class _WaterMeterAppState extends State<WaterMeterApp> with WidgetsBindingObserv
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _feedbackClock?.cancel();
     c.removeListener(_updateReading); c.onCompleted = null; c.pause();
     _keyInput.dispose(); _readingInput.dispose(); super.dispose();
   }
@@ -261,8 +267,10 @@ class _WaterMeterAppState extends State<WaterMeterApp> with WidgetsBindingObserv
                onPressed: c.canResume && !c.busy ? c.resume : null, child: Text(w['resume']))],
             if (c.busy) ...[_gap(), const LinearProgressIndicator(),
               if (c.session.phase != 'submitting') TextButton(onPressed: c.pause, child: Text(w['pause']))],
-            _gap(), Text(w[c.session.phase], key: const Key('phase'), style: const TextStyle(fontWeight: FontWeight.w600)),
-            if (c.pending && c.waitHint.isNotEmpty) ...[_gap(), Text(w[c.waitHint])],
+            _gap(), Text(w[c.feedbackPhase], key: const Key('phase'), style: const TextStyle(fontWeight: FontWeight.w600)),
+            if (c.pending) ...[_gap(), Text(w['feedback_' + c.feedback.reason], key: const Key('task-feedback')),
+              Text(w['feedback_elapsed'] + ': ' + c.feedback.elapsed.toString() + 's'),
+              if (c.feedback.elapsed >= 60) Text(w['feedback_delayed'], key: const Key('task-delay'))],
             if (c.pending && c.lastCheckedAt != null) Text(
               '${w['queryTime']}: ${c.querySeconds}s · ${w['lastCheck']}: ${c.lastCheckedAt!.toLocal().toIso8601String().substring(11, 19)}',
               style: const TextStyle(fontSize: 12)),

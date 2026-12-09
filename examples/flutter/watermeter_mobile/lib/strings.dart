@@ -10,6 +10,21 @@ class Words {
     return key == 'reasonOther' ? '${this[key]} ($code)' : this[key];
   }
   static const en = <String, String>{
+    "feedback_queue_wait": "Your image was received and is queued for processing.",
+    "feedback_queue_busy": "Other requests are being processed. Your task is queued.",
+    "feedback_resource_wait": "Server resources are not ready yet. Your task is saved and waiting.",
+    "feedback_service_starting": "The recognition service is preparing. Please wait.",
+    "feedback_service_unavailable": "The service is temporarily unavailable. Your task is saved while we wait for recovery.",
+    "feedback_processing": "Your image has entered processing.",
+    "feedback_processing_delayed": "Processing is taking longer than usual. Do not upload the image again.",
+    "feedback_unknown": "The latest processing status cannot be confirmed. Your task is saved; check again later.",
+    "feedback_image_unreadable": "No reliable reading was obtained. Please review the image and any photo quality guidance.",
+    "feedback_task_failed": "Processing did not complete. Please try again later.",
+    "feedback_delayed": "No final result after 1 minute. Keep the original task; do not upload again.",
+    "feedback_elapsed": "Time since the original submission",
+    "feedback_preparing_phase": "Service preparing",
+    "feedback_processing_phase": "Processing",
+
     'keyEditHelp': 'You can edit this field while checking a task. Tap Connect when checking has stopped to apply changes.',
     'keyEdited': 'Key edited. Tap Connect before starting a new recognition.',
     'ai_offline': 'The server reports AI offline. Your task is saved and waiting for service recovery. Do not upload it again.',
@@ -86,6 +101,21 @@ class Words {
     'quota_refresh': 'Reading received; quota refresh failed. Check the website for the current balance.',
   };
   static const zh = <String, String>{
+    "feedback_queue_wait": "图片已收到，正在排队等待处理。",
+    "feedback_queue_busy": "服务正在处理其他请求，您的任务已进入队列。",
+    "feedback_resource_wait": "服务器资源暂未就绪，任务已保存，正在等待处理。",
+    "feedback_service_starting": "识别服务正在准备中，请稍候。",
+    "feedback_service_unavailable": "服务暂时不可用，任务已保存，正在等待恢复。",
+    "feedback_processing": "图片已进入处理阶段。",
+    "feedback_processing_delayed": "当前图片仍在处理中，耗时较长，无需重复上传。",
+    "feedback_unknown": "暂时无法确认最新处理进度，任务已保存，可稍后继续查询。",
+    "feedback_image_unreadable": "未能得到可靠读数，请核对图片及相应的拍摄质量建议。",
+    "feedback_task_failed": "本次处理未完成，请稍后重试。",
+    "feedback_delayed": "超过1分钟仍无最终结果，请保留原任务，不要重复上传。",
+    "feedback_elapsed": "原任务累计等待",
+    "feedback_preparing_phase": "服务准备中",
+    "feedback_processing_phase": "已进入处理",
+
     'keyEditHelp': '查询时也可修改；查询结束或停止查询后，点击“连接”生效。',
     'keyEdited': 'Key已修改，请先点击“连接”再开始新的识别。',
     'ai_offline': '服务器报告AI离线，任务已保存，正在等待服务恢复，请勿重复上传。',

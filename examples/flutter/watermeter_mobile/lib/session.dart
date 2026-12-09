@@ -9,16 +9,20 @@ class MeterSession {
   String? taskId, completedTaskId, digest, aiReading, confirmedReading, source, completedAt;
   List<String> reasons;
   bool uncertain, demo;
+  Map<String, dynamic>? feedback;
+  String? feedbackReceivedAt;
   MeterSession({this.phase = 'idle', this.taskId, this.completedTaskId, this.digest, this.aiReading,
     this.confirmedReading, this.source, this.uncertain = false, this.demo = false,
-    String? recordId, String? createdAt, this.completedAt, List<String>? reasons, this.keyMode = 'personal'})
+    String? recordId, String? createdAt, this.completedAt, List<String>? reasons, this.keyMode = 'personal',
+    this.feedback, this.feedbackReceivedAt})
       : recordId = recordId ?? '${DateTime.now().microsecondsSinceEpoch}-${_sequence++}',
         createdAt = createdAt ?? DateTime.now().toUtc().toIso8601String(), reasons = reasons ?? [];
   bool get terminal => ['done', 'failed'].contains(phase);
   Map<String, dynamic> toJson() => {'version': 2, 'record_id': recordId, 'created_at': createdAt,
     'completed_at': completedAt, 'phase': phase, 'task_id': taskId, 'completed_task_id': completedTaskId,
     'digest': digest, 'ai_reading': aiReading, 'confirmed_reading': confirmedReading,
-    'source': source, 'uncertain': uncertain, 'demo': demo, 'reasons': reasons, 'key_mode': keyMode};
+    'source': source, 'uncertain': uncertain, 'demo': demo, 'reasons': reasons, 'key_mode': keyMode,
+    'feedback': feedback, 'feedback_received_at': feedbackReceivedAt};
   factory MeterSession.fromJson(Map<String, dynamic> data) {
     if (![1, 2].contains(data['version'])) throw const FormatException('Session version');
     String? field(String name) => data[name] is String ? data[name] as String : null;
@@ -28,6 +32,8 @@ class MeterSession {
       aiReading: field('ai_reading'), confirmedReading: field('confirmed_reading'), source: field('source'),
       recordId: field('record_id'), createdAt: field('created_at'), completedAt: field('completed_at'),
       keyMode: field('key_mode') ?? 'personal',
+      feedback: data['feedback'] is Map ? Map<String, dynamic>.from(data['feedback'] as Map) : null,
+      feedbackReceivedAt: field('feedback_received_at'),
       reasons: data['reasons'] is List ? (data['reasons'] as List).whereType<String>().toList() : [],
       uncertain: data['uncertain'] == true || submitting, demo: data['demo'] == true);
   }

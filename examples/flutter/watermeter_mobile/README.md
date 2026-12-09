@@ -56,3 +56,7 @@ The downloadable full source ZIP already contains `android/` and `ios/`; extract
 - Android startup retrieves camera results lost during activity destruction without uploading them. iOS has a Swift channel for local JPEG conversion and optional completion notifications. The cloud iPhone simulator smoke test exercises conversion with a PNG; this does not validate real-device HEIC decoding or camera permissions.
 - Both platforms have the same public demo default. Optional `WATERMETER_DEMO_API_KEY` and `WATERMETER_DEMO_LABEL` build settings can override it, for example `flutter build ios --simulator --debug --dart-define-from-file=/private/mobile-demo.defines.json`. Never bundle a personal or administrator key. Automated tests disable automatic demo connection or use mock transport and do not contact the production API.
 - Android debug packages use a `.preview` suffix and install beside the original app without deleting or reading its sandbox. Migration covers upgrades of the same package. Previously published 0.1 packages do not automatically include these source changes.
+
+### Task waiting feedback (0.2.2)
+
+The app shows confirmed queue, resource-wait, service-preparation and processing states. After 60 seconds it explains the wait without uploading again. Task age survives reopening; stale status becomes unknown. The two-minute query budget only stops checking, and the server keeps the task. Public messages do not include internal diagnostics.

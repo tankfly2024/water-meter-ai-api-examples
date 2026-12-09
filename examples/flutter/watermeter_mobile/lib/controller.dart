@@ -3,6 +3,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'api.dart';
 import 'session.dart';
+import 'task_feedback.dart';
 
 typedef ApiFactory = MeterApi Function(String key);
 
@@ -27,6 +28,11 @@ class MeterController extends ChangeNotifier {
   MeterController(this.store, {ApiFactory? apiFactory, this.pollInterval = const Duration(seconds: 2),
     this.pollTimeout = const Duration(seconds: 120)}) : apiFactory = apiFactory ?? ((key) => MeterApi(key));
   bool get pending => session.taskId != null;
+  TaskFeedbackView get feedback => TaskFeedbackView.read(session.feedback, session.feedbackReceivedAt, session.createdAt);
+  String get feedbackPhase => !pending ? session.phase :
+      {'starting', 'preparing'}.contains(feedback.phase) ? 'feedback_preparing_phase' :
+      {'processing', 'saving'}.contains(feedback.phase) ? 'feedback_processing_phase' :
+      {'queued', 'submitted'}.contains(feedback.phase) ? 'queued' : 'pending';
   bool get canResume => connected && pending && session.keyMode == (demoConnected ? 'demo' : 'personal') && !session.uncertain;
   bool get canPick => !busy && !pending && !session.uncertain;
   bool get canRetry => session.terminal && session.aiReading == null && !session.demo && !pending && !session.uncertain;
@@ -124,9 +130,12 @@ class MeterController extends ChangeNotifier {
           continue;
         }
         if (error.status == 401) connected = false;
+        session.feedback = null; session.feedbackReceivedAt = null;
         session.phase = 'pending'; await _save(); rethrow;
       }
       lastCheckedAt = DateTime.now();
+      session.feedback = safeTaskFeedback(result['feedback']);
+      session.feedbackReceivedAt = lastCheckedAt!.toUtc().toIso8601String();
       querySeconds = lastCheckedAt!.difference(started).inSeconds;
       final phase = result['status']?.toString();
       if (['done', 'failed', 'canceled'].contains(phase)) {
