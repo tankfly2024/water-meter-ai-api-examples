@@ -96,6 +96,21 @@ class SimulatorRunnerTests(unittest.TestCase):
         self.assertLess(next(i for i, c in enumerate(commands) if c[0] == "flutter"),
                         next(i for i, c in enumerate(commands) if "boot" in c))
 
+    def test_unready_simulator_service_prevents_build_and_launch(self):
+        commands = []
+
+        def command(arguments, **kwargs):
+            commands.append(arguments)
+            if arguments == ["xcrun", "simctl", "list"]:
+                self.assertEqual(kwargs["timeout"], 300)
+                raise RuntimeError("CoreSimulator did not become ready")
+            return "Xcode fixture"
+        with patch.dict(os.environ, {"WM_DIAGNOSTIC_DIR": str(runner.DIAGNOSTICS)}), \
+                patch.object(runner, "command", side_effect=command), redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, "did not become ready"):
+                runner.run(self.root)
+        self.assertFalse(any(c[0] == "flutter" or "launch" in c for c in commands))
+
     def test_failed_native_receipt_still_fails(self):
         project, _, command = self.fixture(passed=False)
         with patch.dict(os.environ, {"WM_DIAGNOSTIC_DIR": str(runner.DIAGNOSTICS)}), \

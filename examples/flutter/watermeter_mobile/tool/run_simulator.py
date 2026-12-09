@@ -65,10 +65,16 @@ def run(project):
     global DIAGNOSTICS
     DIAGNOSTICS = Path(os.environ.get("WM_DIAGNOSTIC_DIR", project / "build/simulator-diagnostics"))
     DIAGNOSTICS.mkdir(parents=True, exist_ok=True)
+    phase("Recording Xcode version")
+    command(["xcodebuild", "-version"], timeout=30)
+    phase("Initializing CoreSimulator service and runtime caches")
+    # runner-images maintainers recommend a first list call to initialize
+    # CoreSimulator's runtime registry before accessing individual devices:
+    # https://github.com/actions/runner-images/issues/12862
+    # Our first device-list call exceeded 60 seconds on a fresh hosted Mac.
+    command(["xcrun", "simctl", "list"], timeout=300)
     phase("Listing available iPhones")
     devices = json.loads(command(["xcrun", "simctl", "list", "devices", "available", "-j"], timeout=60))
-
-
     candidates = [dict(device, runtime=runtime) for runtime, group in devices["devices"].items() if "iOS" in runtime
                   for device in group if device.get("isAvailable") and "iPhone" in device["name"]]
     if not candidates:
