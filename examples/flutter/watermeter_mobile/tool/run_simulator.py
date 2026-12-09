@@ -38,6 +38,7 @@ def command(arguments, *, timeout, cwd=None):
     """Keep each command's output even when boot/build never completes."""
     name = re.sub(r"[^a-z0-9]+", "-", PHASE.lower()).strip("-")
     path = DIAGNOSTICS / (name + ".log")
+    started = time.monotonic()
     with path.open("w", encoding="utf-8") as output:
         process = subprocess.Popen(arguments, cwd=cwd, stdout=output,
                                    stderr=subprocess.STDOUT, start_new_session=True)
@@ -51,7 +52,15 @@ def command(arguments, *, timeout, cwd=None):
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=10)
+            (DIAGNOSTICS / (name + ".json")).write_text(json.dumps({
+                "phase": PHASE, "seconds": time.monotonic() - started,
+                "budget_seconds": timeout, "timed_out": True}), encoding="utf-8")
             raise RuntimeError(PHASE + " exceeded " + str(timeout) + " seconds; see " + path.name)
+    seconds = time.monotonic() - started
+    (DIAGNOSTICS / (name + ".json")).write_text(json.dumps({
+        "phase": PHASE, "seconds": seconds, "budget_seconds": timeout,
+        "exit_code": code, "timed_out": False}), encoding="utf-8")
+    annotation("notice", "Simulator command timing", PHASE + ": " + format(seconds, ".1f") + " seconds")
     content = sanitize(path.read_text(encoding="utf-8", errors="replace"))
     print(content[-8000:], flush=True)
     if code:
@@ -66,7 +75,8 @@ def run(project):
     DIAGNOSTICS = Path(os.environ.get("WM_DIAGNOSTIC_DIR", project / "build/simulator-diagnostics"))
     DIAGNOSTICS.mkdir(parents=True, exist_ok=True)
     phase("Recording Xcode version")
-    command(["xcodebuild", "-version"], timeout=30)
+    version = command(["xcodebuild", "-version"], timeout=30)
+    annotation("notice", "Xcode version", version.strip())
     phase("Initializing CoreSimulator service and runtime caches")
     # runner-images maintainers recommend a first list call to initialize
     # CoreSimulator's runtime registry before accessing individual devices:
@@ -112,7 +122,9 @@ def run(project):
     with (project / "build/ios/iphonesimulator/Runner.app/Info.plist").open("rb") as handle:
         identifier = plistlib.load(handle)["CFBundleIdentifier"]
     phase("Installing test application")
-    command(["xcrun", "simctl", "install", device["udid"], str(app)], timeout=120)
+    # A hosted Intel Mac reached a completed boot but its first app install
+    # exceeded 120 seconds. Keep installation bounded without repeating it.
+    command(["xcrun", "simctl", "install", device["udid"], str(app)], timeout=300)
     print("Test application installed", flush=True)
     phase("Finding installed application data container")
     container = Path(command(["xcrun", "simctl", "get_app_container", device["udid"], identifier, "data"], timeout=60).strip())
