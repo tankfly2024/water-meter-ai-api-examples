@@ -40,9 +40,14 @@ void main() {
     await pending.rename(path);
   });
   testWidgets('simulator demo and mock recognition workflow', (tester) async {
+    // enterText sends Flutter test keyboard events. The integration binding
+    // normally leaves the native IME connected, which can overwrite those events.
+    tester.testTextInput.register();
+    addTearDown(tester.testTextInput.unregister);
     final store = MemorySessionStore(); var posts = 0;
     final c = MeterController(store, pollInterval: Duration.zero, apiFactory: (key) => MeterApi(key,
       client: MockClient((request) async {
+        if (request.headers['Authorization'] != 'Bearer fixture-key') return http.Response('', 401);
         if (request.url.path.endsWith('/quota')) return http.Response('{"quota":{"account_type":"free","daily_limit":20,"used":1,"remaining":19}}', 200);
         if (request.method == 'POST') { posts++; return http.Response('{"task_id":"simulator-fixture-1"}', 200); }
         return http.Response(jsonEncode({'status': 'done', 'result': {
@@ -79,6 +84,15 @@ void main() {
       await tester.ensureVisible(find.byKey(Key(key))); await frames();
       await tester.tap(find.byKey(Key(key))); await frames();
     }
+    Future<void> enter(String key, String value) async {
+      final field = find.byKey(Key(key));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, value);
+      await tester.pump();
+      expect(tester.widget<TextField>(field).controller!.text, value, reason: 'Edited value in $key');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await frames();
+    }
     // Exercise the real Swift channel, without claiming this PNG verifies HEIC.
     final jpeg = await tester.runAsync(() => MobileTools.channel.invokeMethod<Uint8List>('convertHeic', png));
     expect(jpeg, isNotNull); expect(imageExtension(jpeg!), 'jpg');
@@ -88,7 +102,10 @@ void main() {
     await screenshot('demo-zh');
     await tester.scrollUntilVisible(find.byKey(const Key('api-key')), -180, scrollable: find.byType(Scrollable).first);
     await frames();
-    await tester.enterText(find.byKey(const Key('api-key')), 'fixture-key'); await tap('connect');
+    await enter('api-key', 'fixture-key');
+    await tap('connect');
+    expect(c.connected, isTrue, reason: 'The quota request must use the edited key');
+    expect(c.demoConnected, isFalse);
     final keyField = tester.widget<TextField>(find.byKey(const Key('api-key')));
     expect(keyField.obscureText, isFalse); expect(keyField.controller!.text, 'fixture-key');
     await tap('gallery'); await tap('recognize');
@@ -100,7 +117,7 @@ void main() {
     expect(find.text('模型候选（未经确认）: 00123.45'), findsOneWidget);
     expect(tester.widget<TextField>(find.byKey(const Key('review-input'))).controller!.text, isEmpty);
     expect(c.session.result!.candidateReading, '00123.45');
-    await tester.enterText(find.byKey(const Key('review-input')), '00123.46'); await tap('confirm');
+    await enter('review-input', '00123.46'); await tap('confirm');
     expect(c.session.confirmedReading, '00123.46'); expect(c.session.displayReading, '00123.4?');
     expect(c.session.aiReading, isNull); expect(posts, 1);
     expect(jsonEncode(store.value), isNot(contains('fixture-key')));
