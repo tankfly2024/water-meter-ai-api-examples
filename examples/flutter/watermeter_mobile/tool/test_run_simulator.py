@@ -21,6 +21,10 @@ class SimulatorRunnerTests(unittest.TestCase):
         runner.DIAGNOSTICS = self.root / "diagnostics"
         runner.DIAGNOSTICS.mkdir()
         runner.PHASE = "Installing test application"
+        self.run_id = "a1" * 16
+        nonce = patch.object(runner.uuid, "uuid4", return_value=runner.uuid.UUID(hex=self.run_id))
+        nonce.start()
+        self.addCleanup(nonce.stop)
 
     def test_failed_command_keeps_output_and_names_failed_stage(self):
         def process(*args, **kwargs):
@@ -61,26 +65,30 @@ class SimulatorRunnerTests(unittest.TestCase):
         self.assertEqual((runner.DIAGNOSTICS / "boot.log").read_text(), "[REDACTED] http://127.0.0.1:1234/[VM_AUTH]/")
         self.assertIn("shutdown", cleanup.call_args.args[0])
 
-    def fixture(self, passed=True, screenshots=True):
+    def fixture(self, passed=True, screenshots=True, directory_id=None, receipt_id=None):
         project = self.root / "project"
         app = project / "build/ios/iphonesimulator/Runner.app"
         app.mkdir(parents=True)
         with (app / "Info.plist").open("wb") as handle:
             plistlib.dump({"CFBundleIdentifier": "example.fixture"}, handle)
-        container = self.root / "container"
-        container.mkdir()
-        (container / "watermeter-native-check.json").write_text(json.dumps({"passed": passed, "tests": ["fixture"]}))
+        data_path = self.root / "device-data"
+        documents = data_path / "Containers/Data/Application/example/Documents"
+        report_directory = documents / ("watermeter-native-" + (directory_id or self.run_id))
+        report_directory.mkdir(parents=True)
+        (report_directory / "watermeter-native-check.json").write_text(json.dumps({
+            "run_id": receipt_id or self.run_id, "passed": passed, "tests": ["fixture"],
+            "failures": [] if passed else ["fixture failed"]}))
         if screenshots:
             for name in ["en", "zh"]:
-                (container / ("watermeter-demo-" + name + ".png")).write_bytes(b"mock-image-not-native-evidence")
+                (report_directory / ("watermeter-demo-" + name + ".png")).write_bytes(b"mock-image-not-native-evidence")
         commands = []
 
         def command(arguments, **kwargs):
             commands.append(arguments)
             if arguments[1:3] == ["simctl", "list"]:
-                return json.dumps({"devices": {"iOS-18-5": [{"name": "iPhone", "udid": "test-device", "isAvailable": True, "state": "Shutdown"}]}})
-            if "get_app_container" in arguments:
-                return str(container)
+                return json.dumps({"devices": {"iOS-18-5": [{
+                    "name": "iPhone", "udid": "test-device", "dataPath": str(data_path),
+                    "isAvailable": True, "state": "Shutdown"}]}})
             return ""
         return project, commands, command
 
@@ -93,6 +101,9 @@ class SimulatorRunnerTests(unittest.TestCase):
             runner.run(project)
         self.assertEqual(len(list((self.root / "screenshots").glob("*.png"))), 2)
         self.assertTrue((runner.DIAGNOSTICS / "watermeter-native-check.json").exists())
+        build = next(c for c in commands if c[0] == "flutter")
+        self.assertIn("--dart-define=WATERMETER_FIXTURE_RUN=" + self.run_id, build)
+        self.assertFalse(any("get_app_container" in c for c in commands))
         self.assertLess(next(i for i, c in enumerate(commands) if c[0] == "flutter"),
                         next(i for i, c in enumerate(commands) if "boot" in c))
 
@@ -121,8 +132,44 @@ class SimulatorRunnerTests(unittest.TestCase):
                 runner.run(project)
         self.assertFalse(json.loads((runner.DIAGNOSTICS / "watermeter-native-check.json").read_text())["passed"])
 
+    def test_stale_run_directory_and_mismatched_receipt_cannot_pass(self):
+        base = self.root
+        for directory_id, receipt_id, error in [
+                ("old-run", "old-run", "did not open its reports directory"),
+                (self.run_id, "old-run", "Native integration assertions did not pass")]:
+            with self.subTest(directory_id=directory_id):
+                self.root = base / directory_id
+                project, _, command = self.fixture(directory_id=directory_id, receipt_id=receipt_id)
+                with patch.dict(os.environ, {"WM_DIAGNOSTIC_DIR": str(runner.DIAGNOSTICS)}), \
+                        patch.object(runner, "command", side_effect=command), \
+                        patch.object(runner.subprocess, "Popen", return_value=Mock(poll=Mock(return_value=0))), \
+                        patch.object(runner.subprocess, "run"), redirect_stdout(io.StringIO()):
+                    with self.assertRaisesRegex(SystemExit, error):
+                        runner.run(project)
+
+    def test_fixture_can_create_its_report_directory_after_launch(self):
+        project, _, command = self.fixture()
+        documents = self.root / "device-data/Containers/Data/Application/example/Documents"
+        fresh = documents / ("watermeter-native-" + self.run_id)
+        pending = fresh.rename(documents / "pending")
+        process = Mock(poll=Mock(return_value=None), wait=Mock(return_value=0))
+        with patch.dict(os.environ, {"WM_DIAGNOSTIC_DIR": str(runner.DIAGNOSTICS), "WM_SCREENSHOT_DIR": str(self.root / "screenshots")}), \
+                patch.object(runner, "command", side_effect=command), \
+                patch.object(runner.subprocess, "Popen", return_value=process) as launch, \
+                patch.object(runner.subprocess, "run"), \
+                patch.object(runner.time, "sleep", side_effect=lambda _: pending.rename(fresh)) as wait, \
+                redirect_stdout(io.StringIO()):
+            runner.run(project)
+        self.assertIn("launch", launch.call_args.args[0])
+        wait.assert_called_once()
+        self.assertEqual(json.loads((runner.DIAGNOSTICS / "watermeter-native-check.json").read_text())["run_id"], self.run_id)
+
     def test_missing_screenshots_still_fails_after_passing_receipt(self):
         project, _, command = self.fixture(screenshots=False)
+        stale = self.root / "device-data/Containers/Data/Application/other/Documents/watermeter-native-old"
+        stale.mkdir(parents=True)
+        for name in ["en", "zh"]:
+            (stale / ("watermeter-demo-" + name + ".png")).write_bytes(b"stale-mock")
         with patch.dict(os.environ, {"WM_DIAGNOSTIC_DIR": str(runner.DIAGNOSTICS), "WM_SCREENSHOT_DIR": str(self.root / "screenshots")}), \
                 patch.object(runner, "command", side_effect=command), \
                 patch.object(runner.subprocess, "Popen", return_value=Mock(wait=Mock(return_value=0))), \

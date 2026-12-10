@@ -10,6 +10,7 @@ import signal
 import subprocess
 import time
 import traceback
+import uuid
 
 from check import annotation
 
@@ -107,9 +108,11 @@ def run(project):
     # Collect its completed test results without Flutter's stalled VM-port log
     # discovery. A missing, failing, or incomplete receipt fails the CI job.
     phase("Building integration fixture")
+    run_id = uuid.uuid4().hex
     command(["flutter", "build", "ios", "--simulator", "--debug", "--no-pub",
                     "--target", "integration_test/app_test.dart",
-                    "--dart-define=INTEGRATION_TEST_SHOULD_REPORT_RESULTS_TO_NATIVE=false"],
+                    "--dart-define=INTEGRATION_TEST_SHOULD_REPORT_RESULTS_TO_NATIVE=false",
+                    "--dart-define=WATERMETER_FIXTURE_RUN=" + run_id],
                    cwd=project, timeout=900)
     phase("Booting selected iPhone")
     command(["xcrun", "simctl", "boot", device["udid"]], timeout=60)
@@ -126,25 +129,36 @@ def run(project):
     # exceeded 120 seconds. Keep installation bounded without repeating it.
     command(["xcrun", "simctl", "install", device["udid"], str(app)], timeout=300)
     print("Test application installed", flush=True)
-    phase("Finding installed application data container")
-    container = Path(command(["xcrun", "simctl", "get_app_container", device["udid"], identifier, "data"], timeout=60).strip())
-    phase("Launching fixture and waiting for assertion receipt")
+    # Launch immediately. On a cold simulator, a separate get_app_container
+    # request can stall before the test has had a chance to start.
+    data_path = Path(device.get("dataPath") or
+                     Path.home() / "Library/Developer/CoreSimulator/Devices" / device["udid"] / "data")
+    containers = data_path / "Containers/Data/Application"
+    report_directory = None
+    phase("Launching installed fixture and waiting for its reports directory")
     log_path = DIAGNOSTICS / "simulator-fixture-console.txt"
     receipt = None
     with log_path.open("w", encoding="utf-8") as console:
         process = subprocess.Popen(["xcrun", "simctl", "launch", "--console-pty", device["udid"], identifier],
                                    stdout=console, stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            deadline = time.monotonic() + 180
+            deadline = time.monotonic() + 300
             while time.monotonic() < deadline:
-                matches = list(container.rglob("watermeter-native-check.json"))
-                if len(matches) == 1:
-                    try:
-                        receipt = json.loads(matches[0].read_text())
-                        shutil.copy2(matches[0], DIAGNOSTICS / "watermeter-native-check.json")
+                if report_directory is None:
+                    matches = list(containers.glob("*/Documents/watermeter-native-" + run_id))
+                    if len(matches) > 1:
+                        raise RuntimeError("Multiple report directories for this fixture run")
+                    if matches:
+                        report_directory = matches[0]
+                        phase("Waiting for native assertions in the running fixture")
+                        deadline = time.monotonic() + 180
+                if report_directory is not None:
+                    receipt_path = report_directory / "watermeter-native-check.json"
+                    if receipt_path.is_file():
+                        # The fixture atomically renames its completed receipt.
+                        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                        shutil.copy2(receipt_path, DIAGNOSTICS / receipt_path.name)
                         break
-                    except json.JSONDecodeError:
-                        pass
                 if process.poll() is not None:
                     break
                 time.sleep(2)
@@ -166,18 +180,23 @@ def run(project):
                 except subprocess.TimeoutExpired:
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait(timeout=10)
-    if receipt is None or receipt.get("passed") is not True or len(receipt.get("tests", [])) != 1:
-        print(sanitize(log_path.read_text(errors="replace"))[-12000:], flush=True)
+    if report_directory is None:
+        annotation("error", "Fixture launch output", sanitize(log_path.read_text(errors="replace"))[-3000:])
+        raise SystemExit("Installed fixture did not open its reports directory for this run")
+    if (not isinstance(receipt, dict) or receipt.get("run_id") != run_id
+            or receipt.get("passed") is not True or receipt.get("failures") != []
+            or not isinstance(receipt.get("tests"), list) or len(receipt["tests"]) != 1):
+        annotation("error", "Native fixture output", sanitize(log_path.read_text(errors="replace"))[-3000:])
         if receipt is not None:
-            print(json.dumps(receipt), flush=True)
+            annotation("error", "Native assertion receipt", sanitize(json.dumps(receipt))[-4000:])
         raise SystemExit("Native integration assertions did not pass; no mobile release")
     screenshots = Path(os.environ["WM_SCREENSHOT_DIR"])
     screenshots.mkdir(parents=True, exist_ok=True)
     for name in ["demo-en", "demo-zh"]:
-        images = list(container.rglob("watermeter-" + name + ".png"))
-        if len(images) != 1:
+        image = report_directory / ("watermeter-" + name + ".png")
+        if not image.is_file():
             raise SystemExit("Expected one rendered simulator screenshot: " + name)
-        shutil.copy2(images[0], screenshots / (name + ".png"))
+        shutil.copy2(image, screenshots / (name + ".png"))
     print("::notice title=iPhone simulator assertions::" + json.dumps(receipt), flush=True)
     phase("Native assertions and both screenshots passed")
 

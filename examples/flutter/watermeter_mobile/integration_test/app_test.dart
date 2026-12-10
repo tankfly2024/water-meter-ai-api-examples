@@ -21,16 +21,23 @@ void main() {
   // initial handle count (flutter/flutter#18015). Keep semantics ON throughout
   // this fixture so the platform handle is already present at that baseline.
   // Test-owned handles must still be disposed; the framework check stays active.
-  setUpAll(() { binding.platformDispatcher.semanticsEnabledTestValue = true; });
+  const runId = String.fromEnvironment('WATERMETER_FIXTURE_RUN', defaultValue: 'manual');
+  late Directory reportDirectory;
+  setUpAll(() async {
+    binding.platformDispatcher.semanticsEnabledTestValue = true;
+    final documents = await getApplicationDocumentsDirectory();
+    reportDirectory = await Directory('${documents.path}/watermeter-native-$runId').create(recursive: true);
+  });
   tearDownAll(binding.platformDispatcher.clearSemanticsEnabledTestValue);
   tearDownAll(() async {
-    final directory = await getTemporaryDirectory();
     final passed = binding.results.length == 1 && binding.failureMethodsDetails.isEmpty &&
       binding.results.values.every((value) => value == 'success');
-    await File('${directory.path}/watermeter-native-check.json').writeAsString(jsonEncode({
-      'passed': passed, 'tests': binding.results.keys.toList(),
+    final path = '${reportDirectory.path}/watermeter-native-check.json';
+    final pending = await File('$path.tmp').writeAsString(jsonEncode({
+      'run_id': runId, 'passed': passed, 'tests': binding.results.keys.toList(),
       'failures': binding.failureMethodsDetails.map((failure) => failure.details).toList(),
     }), flush: true);
+    await pending.rename(path);
   });
   testWidgets('simulator demo and mock recognition workflow', (tester) async {
     final store = MemorySessionStore(); var posts = 0;
@@ -63,8 +70,7 @@ void main() {
       final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(const Key('app-surface')));
       final image = await boundary.toImage(pixelRatio: 2);
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
-      final directory = await getTemporaryDirectory();
-      await File('${directory.path}/watermeter-$name.png').writeAsBytes(data!.buffer.asUint8List(), flush: true);
+      await File('${reportDirectory.path}/watermeter-$name.png').writeAsBytes(data!.buffer.asUint8List(), flush: true);
       image.dispose();
     }
     Future<void> tap(String key) async {
