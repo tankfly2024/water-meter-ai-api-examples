@@ -38,9 +38,16 @@ void main() {
       client: MockClient((request) async {
         if (request.url.path.endsWith('/quota')) return http.Response('{"quota":{"account_type":"free","daily_limit":20,"used":1,"remaining":19}}', 200);
         if (request.method == 'POST') { posts++; return http.Response('{"task_id":"simulator-fixture-1"}', 200); }
-        return http.Response('{"status":"done","final_reading":"00123.45"}', 200);
+        return http.Response(jsonEncode({'status': 'done', 'result': {
+          'status': 'partial', 'meter_type': 'digital', 'reading': '00123.4?', 'candidate_reading': '00123.45',
+          'uncertain_positions': [7], 'barcode': null, 'issues': ['digit_unconfirmed'],
+        }}), 200);
       })));
     final png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+    // Exercise native iOS startup before injecting a photo for the mock upload.
+    await tester.pumpWidget(WaterMeterApp(controller: c, autoConnectDemo: false));
+    await tester.pumpAndSettle();
+    expect(c.message, isEmpty);
     await tester.pumpWidget(WaterMeterApp(controller: c, autoConnectDemo: false, photoPicker: (_) async => png, linkOpener: (_) async {}));
     Future<void> frames() async {
       for (var attempt = 0; attempt < 100; attempt++) {
@@ -77,11 +84,14 @@ void main() {
     final keyField = tester.widget<TextField>(find.byKey(const Key('api-key')));
     expect(keyField.obscureText, isFalse); expect(keyField.controller!.text, 'fixture-key');
     await tap('gallery'); await tap('recognize');
-    expect(posts, 1); expect(c.session.aiReading, '00123.45');
+    expect(posts, 1); expect(c.session.displayReading, '00123.4?'); expect(c.session.aiReading, isNull);
     await tester.scrollUntilVisible(find.byKey(const Key('review-input')), 180, scrollable: find.byType(Scrollable).first);
     await frames();
+    expect(tester.widget<TextField>(find.byKey(const Key('review-input'))).controller!.text, isEmpty);
+    expect(c.session.result!.candidateReading, '00123.45');
     await tester.enterText(find.byKey(const Key('review-input')), '00123.46'); await tap('confirm');
-    expect(c.session.confirmedReading, '00123.46'); expect(c.session.aiReading, '00123.45');
+    expect(c.session.confirmedReading, '00123.46'); expect(c.session.displayReading, '00123.4?');
+    expect(c.session.aiReading, isNull); expect(posts, 1);
     expect(jsonEncode(store.value), isNot(contains('fixture-key')));
     expect(tester.takeException(), isNull);
     FocusManager.instance.primaryFocus?.unfocus();

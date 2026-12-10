@@ -65,7 +65,7 @@ For a camera-to-sensor workflow, try the [WaterMeter AI Home Assistant custom in
 
 ## Mobile App Preview
 
-The [WaterMeter Mobile project](examples/flutter/watermeter_mobile/README.md) provides Android/iOS photo capture and reading review, with prominent website and free API key links. [Download the Android testing APK, iPhone simulator app, and complete source](https://github.com/tankfly2024/water-meter-ai-api-examples/releases/tag/mobile-preview-20261121-6475f37). Both platform builds, 19 automated app tests per platform, and a mocked iPhone simulator workflow passed in the [cloud build](https://github.com/tankfly2024/water-meter-ai-api-examples/actions/runs/44896315554). Physical phones and production API recognition still require separate verification. The iOS package is for a Mac simulator; it cannot be installed directly on an iPhone.
+WaterMeter Mobile lets you photograph a meter, review complete or partial readings, and save your own confirmation. Choose the newest **WaterMeter Mobile** entry on the releases page for the Android test APK, the iPhone simulator app for Mac/Xcode, and the full source bundle. [Mobile guide](examples/flutter/watermeter_mobile/README.md) · [Preview downloads](https://github.com/tankfly2024/water-meter-ai-api-examples/releases) · [Mobile build results](https://github.com/tankfly2024/water-meter-ai-api-examples/actions/workflows/mobile-preview.yml)
 
 Actual simulator UI below: **offline DEMO with an illustration and preset reading**, without a production recognition call. [Chinese screenshot](https://github.com/tankfly2024/water-meter-ai-api-examples/releases/download/mobile-preview-20261121-6475f37/demo-zh.png).
 

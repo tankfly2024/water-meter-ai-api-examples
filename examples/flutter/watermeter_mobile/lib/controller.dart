@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'api.dart';
+import 'recognition_result.dart';
 import 'session.dart';
 import 'task_feedback.dart';
 
@@ -143,10 +144,13 @@ class MeterController extends ChangeNotifier {
         session.phase = phase == 'done' ? 'done' : 'failed';
         session.completedTaskId = session.taskId; session.taskId = null;
         session.completedAt = DateTime.now().toUtc().toIso8601String();
-        session.aiReading = phase == 'done' ? acceptedReading(result) : null;
-        session.reasons = qualityReasons(result);
-        if (phase != 'done' && session.reasons.isEmpty) session.reasons = ['task_failed'];
-        if (session.aiReading == null) message = 'recognition_help';
+        session.result = RecognitionResult.fromTask(result);
+        if (session.result == null) {
+          session.aiReading = phase == 'done' ? acceptedReading(result) : null;
+          session.reasons = qualityReasons(result);
+          if (phase != 'done' && session.reasons.isEmpty) session.reasons = ['task_failed'];
+          if (session.aiReading == null) message = 'recognition_help';
+        }
         session.source = result['result_source'] is String ? result['result_source'] as String : null;
         await _save(); changed();
         try { quota = await _api!.quota(); }

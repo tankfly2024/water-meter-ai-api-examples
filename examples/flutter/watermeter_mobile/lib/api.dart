@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
+import 'recognition_result.dart';
 
 class ApiFailure implements Exception {
   final int status;
@@ -26,6 +27,8 @@ String imageExtension(Uint8List bytes) {
 }
 
 String? acceptedReading(Map<String, dynamic> result) {
+  final unified = RecognitionResult.fromTask(result);
+  if (unified != null) return unified.acceptedReading;
   final summary = result['result_summary'] is Map ? result['result_summary'] as Map : {};
   final quality = summary['quality'] is Map ? summary['quality'] as Map :
       (result['quality'] is Map ? result['quality'] as Map : {});
@@ -39,6 +42,8 @@ bool validReading(String value) => RegExp(r'^\d+(\.\d+)?$').hasMatch(value) &&
     (double.tryParse(value)?.isFinite ?? false);
 
 List<String> qualityReasons(Map<String, dynamic> result) {
+  final unified = RecognitionResult.fromTask(result);
+  if (unified != null) return unified.issues;
   final summary = result['result_summary'] is Map ? result['result_summary'] as Map : {};
   final quality = summary['quality'] is Map ? summary['quality'] as Map :
       (result['quality'] is Map ? result['quality'] as Map : {});

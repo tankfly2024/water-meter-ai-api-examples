@@ -65,7 +65,7 @@
 
 ## 手机客户端预览
 
-[WaterMeter Mobile 手机项目](examples/flutter/watermeter_mobile/README.zh-CN.md)使用一套源码覆盖安卓和苹果，支持拍照、选图和读数复核，并提供醒目的官网及免费 API Key 入口。[下载安卓测试 APK、iPhone 模拟器应用和完整源码](https://github.com/tankfly2024/water-meter-ai-api-examples/releases/tag/mobile-preview-20261121-6475f37)。[云端构建流程](https://github.com/tankfly2024/water-meter-ai-api-examples/actions/runs/44896315554)已完成两端编译、两端各 19 项应用测试，以及一项模拟 API 的 iPhone 模拟器交互流程。手机真机和生产 API 识别仍需单独验证。苹果包供 Mac 上的模拟器运行，不能直接安装到 iPhone。
+WaterMeter Mobile 支持拍照或选图，显示完整读数或带问号的部分读数，也可对照原图填写人工确认值。在发布页选择最新的 **WaterMeter Mobile** 条目，可下载安卓测试 APK、用于 Mac/Xcode 的 iPhone 模拟器应用及完整源码。[手机使用说明](examples/flutter/watermeter_mobile/README.zh-CN.md) · [预览版下载](https://github.com/tankfly2024/water-meter-ai-api-examples/releases) · [手机端构建记录](https://github.com/tankfly2024/water-meter-ai-api-examples/actions/workflows/mobile-preview.yml)
 
 下图为实际模拟器界面：**离线演示使用示意图和预设读数，不调用生产识别 API。** [查看英文截图](https://github.com/tankfly2024/water-meter-ai-api-examples/releases/download/mobile-preview-20261121-6475f37/demo-en.png)。
 

@@ -2,34 +2,45 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
+import 'recognition_result.dart';
 
 class MeterSession {
   static int _sequence = 0;
   String phase, recordId, createdAt, keyMode;
-  String? taskId, completedTaskId, digest, aiReading, confirmedReading, source, completedAt;
-  List<String> reasons;
+  String? taskId, completedTaskId, digest, confirmedReading, source, completedAt;
+  RecognitionResult? result;
+  String? _legacyReading;
+  List<String> _legacyReasons;
+  String? get aiReading => result == null ? _legacyReading : result!.acceptedReading;
+  set aiReading(String? value) => _legacyReading = value;
+  List<String> get reasons => result?.issues ?? _legacyReasons;
+  set reasons(List<String> value) => _legacyReasons = value;
+  String? get displayReading => result?.reading ?? aiReading;
   bool uncertain, demo;
   Map<String, dynamic>? feedback;
   String? feedbackReceivedAt;
-  MeterSession({this.phase = 'idle', this.taskId, this.completedTaskId, this.digest, this.aiReading,
+  MeterSession({this.phase = 'idle', this.taskId, this.completedTaskId, this.digest, String? aiReading, this.result,
     this.confirmedReading, this.source, this.uncertain = false, this.demo = false,
     String? recordId, String? createdAt, this.completedAt, List<String>? reasons, this.keyMode = 'personal',
     this.feedback, this.feedbackReceivedAt})
       : recordId = recordId ?? '${DateTime.now().microsecondsSinceEpoch}-${_sequence++}',
-        createdAt = createdAt ?? DateTime.now().toUtc().toIso8601String(), reasons = reasons ?? [];
+        createdAt = createdAt ?? DateTime.now().toUtc().toIso8601String(),
+        _legacyReading = aiReading, _legacyReasons = reasons ?? [];
   bool get terminal => ['done', 'failed'].contains(phase);
-  Map<String, dynamic> toJson() => {'version': 2, 'record_id': recordId, 'created_at': createdAt,
+  Map<String, dynamic> toJson() => {'version': result == null ? 2 : 3, 'record_id': recordId, 'created_at': createdAt,
     'completed_at': completedAt, 'phase': phase, 'task_id': taskId, 'completed_task_id': completedTaskId,
-    'digest': digest, 'ai_reading': aiReading, 'confirmed_reading': confirmedReading,
-    'source': source, 'uncertain': uncertain, 'demo': demo, 'reasons': reasons, 'key_mode': keyMode,
+    'digest': digest, 'confirmed_reading': confirmedReading,
+    if (result != null) 'result': result!.toJson() else ...{'ai_reading': _legacyReading, 'reasons': _legacyReasons},
+    'source': source, 'uncertain': uncertain, 'demo': demo, 'key_mode': keyMode,
     'feedback': feedback, 'feedback_received_at': feedbackReceivedAt};
   factory MeterSession.fromJson(Map<String, dynamic> data) {
-    if (![1, 2].contains(data['version'])) throw const FormatException('Session version');
+    if (![1, 2, 3].contains(data['version'])) throw const FormatException('Session version');
     String? field(String name) => data[name] is String ? data[name] as String : null;
     final submitting = data['phase'] == 'submitting';
     return MeterSession(phase: submitting ? 'uncertain' : (field('phase') ?? 'idle'),
       taskId: field('task_id'), completedTaskId: field('completed_task_id'), digest: field('digest'),
       aiReading: field('ai_reading'), confirmedReading: field('confirmed_reading'), source: field('source'),
+      result: data['version'] == 3 ? RecognitionResult.fromJson(data['result']) : null,
       recordId: field('record_id'), createdAt: field('created_at'), completedAt: field('completed_at'),
       keyMode: field('key_mode') ?? 'personal',
       feedback: data['feedback'] is Map ? Map<String, dynamic>.from(data['feedback'] as Map) : null,

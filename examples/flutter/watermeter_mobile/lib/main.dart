@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'dart:async';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
@@ -10,6 +11,7 @@ import 'session.dart';
 import 'strings.dart';
 import 'demo_config.dart';
 import 'mobile_tools.dart';
+import 'recognition_result.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -66,8 +68,9 @@ class _WaterMeterAppState extends State<WaterMeterApp> with WidgetsBindingObserv
       if (mounted && c.pending) setState(() {});
     });
     _updateReading();
-    c.onCompleted = (record) => MobileTools.notify(w['completionTitle'],
-      record.aiReading == null ? w['recognition_help'] : '${w['ai']}: ${record.aiReading}');
+    c.onCompleted = (record) => MobileTools.notify(w['completionTitle'], record.displayReading == null
+        ? (record.result == null ? w['recognition_help'] : _readingValue(record))
+        : '${_readingLabel(record)}: ${record.displayReading}');
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (widget.autoConnectDemo && demoApiKey.isNotEmpty && !c.connected) {
         if (!c.pending || c.session.keyMode == 'demo') await _connectKey(demoApiKey, demo: true);
@@ -128,6 +131,7 @@ class _WaterMeterAppState extends State<WaterMeterApp> with WidgetsBindingObserv
         }
         return;
       }
+      if (defaultTargetPlatform != TargetPlatform.android) return;
       final response = await ImagePicker().retrieveLostData();
       if (!mounted || !c.canPick || response.isEmpty) return;
       if (response.files?.isNotEmpty ?? false) {
@@ -139,6 +143,30 @@ class _WaterMeterAppState extends State<WaterMeterApp> with WidgetsBindingObserv
     finally { _recoveringPhoto = false; }
   }
 
+  String _readingLabel(MeterSession record) => switch (record.result?.status) {
+    ReadingStatus.complete => w['completeReading'],
+    ReadingStatus.partial => w['partialReading'],
+    _ => w['ai'],
+  };
+
+  String _readingValue(MeterSession record) => record.displayReading ?? switch (record.result?.status) {
+    ReadingStatus.unreadable => w['unreadableResult'],
+    ReadingStatus.error => w['resultError'],
+    _ => w['noReading'],
+  };
+
+  List<Widget> _resultDetails(MeterSession record) {
+    final result = record.result;
+    if (result == null) return [];
+    return [
+      if (result.uncertainPositions.isNotEmpty) Text(w.positionHint(result.uncertainPositions)),
+      if (result.status != ReadingStatus.complete && result.candidateReading != null)
+        SelectableText('${w['candidate']}: ${result.candidateReading}'),
+      Text('${w['meterType']}: ${w.meterType(result.meterType)}'),
+      if (result.barcode != null) SelectableText('${w['barcode']}: ${result.barcode}'),
+    ];
+  }
+
   Future<void> _history() async {
     final records = await c.store.history();
     if (!mounted) return;
@@ -148,17 +176,18 @@ class _WaterMeterAppState extends State<WaterMeterApp> with WidgetsBindingObserv
           Expanded(child: Text(w['historyTitle'], style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
           TextButton(onPressed: records.isEmpty ? null : () => _action(() => MobileTools.exportCsv(historyCsv(records)), fallback: 'exportError'), child: Text(w['exportCsv'])),
         ])), Expanded(child: records.isEmpty ? Center(child: Text(w['historyEmpty'])) : ListView(children: [
-          for (final record in records) ListTile(title: Text('${record.demo || record.keyMode == 'demo' ? 'DEMO · ' : ''}${record.confirmedReading ?? record.aiReading ?? w['noReading']}'),
-            subtitle: Text('${record.createdAt}\n${w['ai']}: ${record.aiReading ?? '—'} · ${w['confirmed']}: ${record.confirmedReading ?? '—'}'),
+          for (final record in records) ListTile(title: Text('${record.demo || record.keyMode == 'demo' ? 'DEMO · ' : ''}${record.confirmedReading ?? _readingValue(record)}'),
+            subtitle: Text('${record.createdAt}\n${_readingLabel(record)}: ${_readingValue(record)} · ${w['confirmed']}: ${record.confirmedReading ?? '—'}'),
             isThreeLine: true, onTap: () async {
               final photo = record.digest == null ? null : await c.store.loadImage(record.digest!);
               if (!context.mounted) return;
               await showDialog<void>(context: context, builder: (dialog) => AlertDialog(title: Text(w['review']),
                 content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                   if (photo != null) InteractiveViewer(child: Image.memory(photo, height: 220)) else Text(w['photoUnavailable']),
-                  Text('${w['ai']}: ${record.aiReading ?? '—'}'), Text('${w['confirmed']}: ${record.confirmedReading ?? '—'}'),
+                  Text('${_readingLabel(record)}: ${_readingValue(record)}'),
+                  ..._resultDetails(record), Text('${w['confirmed']}: ${record.confirmedReading ?? '—'}'),
                   if (record.completedTaskId != null) SelectableText('ID: ${record.completedTaskId}'),
-                  for (final reason in record.reasons) Text(w.reason(reason)),
+                  for (final reason in record.reasons) Text(w.reason(reason, showUnknownCode: record.result == null)),
                 ])), actions: [TextButton(onPressed: () => Navigator.pop(dialog), child: Text(w['close']))]));
             }),
         ]))]),
@@ -276,16 +305,19 @@ class _WaterMeterAppState extends State<WaterMeterApp> with WidgetsBindingObserv
               style: const TextStyle(fontSize: 12)),
             if (c.message.isNotEmpty) ...[_gap(), Text(w[c.message], key: const Key('message'),
               style: TextStyle(color: Colors.red.shade800))],
-             if (c.session.reasons.isNotEmpty) ...[_gap(), for (final reason in c.session.reasons) Text(w.reason(reason))],
+             if (c.session.result == null && c.session.reasons.isNotEmpty)
+               ...[_gap(), for (final reason in c.session.reasons) Text(w.reason(reason))],
             if (c.session.uncertain || c.pending) ...[
               TextButton(onPressed: () => _link(), child: Text(w['history'])),
               TextButton(key: const Key('recover'), onPressed: c.busy ? null : () => _recover(context), child: Text(w['reset'])),
             ],
           ]),
           if (['done', 'failed'].contains(c.session.phase)) _section([_heading(w['review']),
-            Text(w['ai'], style: TextStyle(color: Colors.blueGrey.shade600)),
-            SelectableText(c.session.aiReading ?? w['noReading'], key: const Key('ai-reading'),
+            Text(_readingLabel(c.session), style: TextStyle(color: Colors.blueGrey.shade600)),
+            SelectableText(_readingValue(c.session), key: const Key('ai-reading'),
               style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w800)), _gap(),
+            ..._resultDetails(c.session),
+            if (c.session.result != null) for (final issue in c.session.reasons) Text(w.reason(issue, showUnknownCode: false)),
             TextField(key: const Key('review-input'), controller: _readingInput,
               keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: InputDecoration(labelText: w['readingInput'])), _gap(),
             OutlinedButton(key: const Key('confirm'), onPressed: c.busy ? null : () => _action(() => c.confirm(_readingInput.text)), child: Text(w['confirm'])),

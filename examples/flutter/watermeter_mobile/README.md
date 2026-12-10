@@ -20,9 +20,15 @@ Open [GitHub Releases](https://github.com/tankfly2024/water-meter-ai-api-example
 
 The default app language is English, with a Chinese toggle. Android and iOS both prefill the public demo key `wm_demo111111111` and connect to check its quota without uploading a photo. The key is shown as plain text and remains editable while a task is being checked. To use your own key, edit the field and press **Connect** after checking has stopped; connection does not clear the field. Choose a camera or gallery photo, inspect the preview, then press **Recognize water meter** to upload. The offline illustration demo uses a preset value and never calls the recognition API.
 
+## Reading results in 0.3.0
+
+Both mobile platforms read the V3.8 task result and the earlier API response used by existing servers. A complete reading preserves its leading zeros and decimal places. A partial reading such as `00123.4?` marks the seventh digit for review. If the service supplies a full candidate such as `00123.45`, the app labels it as an unconfirmed guess. Compare the photo before entering your own reading.
+
+The result and your confirmation stay separate in saved readings. A barcode can still be available when the meter reading is unreadable. A service error has its own status. API availability depends on the server version.
+
 ## Quota, persistence, and privacy
 
-The bundled demo credential is public, shared, and limited by the server to 20 recognitions per day across all its users, 2 submissions per minute, and one active task. Its cloud records are shared: use public sample photos. Personal keys are entered in plain text, retained in process memory while the app runs, and not written to session files, source, or logs. Restart restores the public demo default. Selected photos stay in the app private directory for history and restart recovery. Protect the device and backups; older records without a stored photo cannot recover it retroactively.
+The bundled demo account shares 200 recognitions per day across all users, with up to 2 submissions per minute and one active task. Its cloud records are shared, so use public sample photos. Personal keys are entered in plain text and stay in process memory while the app runs. Session files, source and logs exclude personal keys. Restarting restores the public demo default. Selected photos stay in the app’s private directory for history and restart recovery. Protect the device and its backups. Older records can display original photos only if those photos were saved.
 
 Task IDs, image digests, AI results, manual readings, quality reasons, and completed history are stored in the application support directory without personal keys. The previous single-record format is migrated. The file is flushed before upload and replaced atomically; incomplete/corrupt records block new uploads until reviewed. Backups can include photos and records; this is not an encrypted secret store.
 

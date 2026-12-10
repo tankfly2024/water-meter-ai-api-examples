@@ -2,14 +2,36 @@ class Words {
   final bool chinese;
   const Words(this.chinese);
   String operator [](String key) => (chinese ? zh[key] : en[key]) ?? en[key] ?? key;
-  String reason(String code) {
+  String positionHint(List<int> positions) {
+    final numbers = positions.join(chinese ? '、' : ', ');
+    return chinese ? '请核对第$numbers位数字（从左往右数，跳过小数点）。'
+        : 'Check digit positions $numbers (count from the left and skip the decimal point).';
+  }
+  String meterType(String code) => (chinese ? zh : en)['meter_$code'] ?? this['meter_unknown'];
+  String reason(String code, {bool showUnknownCode = true}) {
+    const resultIssues = {
+      'digit_unconfirmed': 'uncertainDigit', 'pointer_digit_unconfirmed': 'uncertainDigit',
+      'reading_unconfirmed': 'unreadableResult', 'invalid_recognition_result': 'invalidResult',
+      'task_failed': 'resultError', 'inference_failed': 'resultError',
+      'dirty': 'dirtyFace', 'meter_type_recovery_unconfirmed': 'uncertainMeterType',
+    };
+    final issue = resultIssues[code];
+    if (issue != null) return this[issue];
     final key = code.contains('blur') ? 'reasonBlur' : code.contains('glare') || code.contains('reflect') ? 'reasonGlare' :
       code.contains('occlu') || code.contains('incomplete') ? 'reasonOcclusion' :
       code.contains('not_found') || code.contains('not_meter') ? 'reasonNoMeter' :
-      ['no_accepted_reading', 'task_failed'].contains(code) ? 'recognition_help' : 'reasonOther';
-    return key == 'reasonOther' ? '${this[key]} ($code)' : this[key];
+      code == 'no_accepted_reading' ? 'recognition_help' : 'reasonOther';
+    return key == 'reasonOther' && showUnknownCode ? '${this[key]} ($code)' : this[key];
   }
   static const en = <String, String>{
+    'completeReading': 'Complete AI reading', 'partialReading': 'Partial AI reading',
+    'candidate': 'Model candidate (unconfirmed)', 'unreadableResult': 'No reliable reading',
+    'resultError': 'Recognition error', 'invalidResult': 'The service returned an inconsistent result.',
+    'uncertainDigit': 'Check the digits marked with a question mark against the photo.',
+    'dirtyFace': 'Dirt may obscure the display.', 'uncertainMeterType': 'The meter type could not be confirmed.',
+    'meterType': 'Meter type', 'meter_digital': 'Digit wheel', 'meter_pointer': 'Pointer',
+    'meter_dry': 'Dry dial', 'meter_led': 'Electronic display', 'meter_other': 'Other', 'meter_unknown': 'Unknown',
+    'barcode': 'Barcode',
     "feedback_queue_wait": "Your image was received and is queued for processing.",
     "feedback_queue_busy": "Other requests are being processed. Your task is queued.",
     "feedback_resource_wait": "Server resources are not ready yet. Your task is saved and waiting.",
@@ -101,6 +123,14 @@ class Words {
     'quota_refresh': 'Reading received; quota refresh failed. Check the website for the current balance.',
   };
   static const zh = <String, String>{
+    'completeReading': '完整 AI 读数', 'partialReading': '部分 AI 读数',
+    'candidate': '模型候选（未经确认）', 'unreadableResult': '未能读出可靠数值',
+    'resultError': '识别出错', 'invalidResult': '服务返回的读数格式不一致。',
+    'uncertainDigit': '请对照照片核对问号所在的数字。',
+    'dirtyFace': '表面污渍可能遮挡读数。', 'uncertainMeterType': '未能确认水表类型。',
+    'meterType': '表型', 'meter_digital': '数字字轮', 'meter_pointer': '指针',
+    'meter_dry': '干式表', 'meter_led': '电子显示', 'meter_other': '其他', 'meter_unknown': '未知',
+    'barcode': '条码',
     "feedback_queue_wait": "图片已收到，正在排队等待处理。",
     "feedback_queue_busy": "服务正在处理其他请求，您的任务已进入队列。",
     "feedback_resource_wait": "服务器资源暂未就绪，任务已保存，正在等待处理。",
