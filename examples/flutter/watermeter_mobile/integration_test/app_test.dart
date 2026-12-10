@@ -46,7 +46,9 @@ void main() {
     final png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
     // Exercise native iOS startup before injecting a photo for the mock upload.
     await tester.pumpWidget(WaterMeterApp(controller: c, autoConnectDemo: false));
-    await tester.pumpAndSettle();
+    // Lost-photo recovery runs after the first frame. Other platform animations
+    // can continue independently of this startup check.
+    await tester.pump(const Duration(milliseconds: 100));
     expect(c.message, isEmpty);
     await tester.pumpWidget(WaterMeterApp(controller: c, autoConnectDemo: false, photoPicker: (_) async => png, linkOpener: (_) async {}));
     Future<void> frames() async {
@@ -87,6 +89,9 @@ void main() {
     expect(posts, 1); expect(c.session.displayReading, '00123.4?'); expect(c.session.aiReading, isNull);
     await tester.scrollUntilVisible(find.byKey(const Key('review-input')), 180, scrollable: find.byType(Scrollable).first);
     await frames();
+    expect(tester.widget<SelectableText>(find.byKey(const Key('ai-reading'))).data, '00123.4?');
+    expect(find.textContaining('第7位数字'), findsOneWidget);
+    expect(find.text('模型候选（未经确认）: 00123.45'), findsOneWidget);
     expect(tester.widget<TextField>(find.byKey(const Key('review-input'))).controller!.text, isEmpty);
     expect(c.session.result!.candidateReading, '00123.45');
     await tester.enterText(find.byKey(const Key('review-input')), '00123.46'); await tap('confirm');

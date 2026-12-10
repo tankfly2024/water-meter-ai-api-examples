@@ -49,7 +49,8 @@ jobs:
 
   ios:
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    # Allow the simulator step to time out and still upload its diagnostics.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -63,6 +64,7 @@ jobs:
       - name: Test simulator runner failure handling
         run: python3 -m unittest discover -s examples/flutter/watermeter_mobile/tool -p 'test_run_simulator.py' -v
       - name: Run mock workflow on an iPhone simulator
+        timeout-minutes: 45
         run: |
           mkdir -p "$RUNNER_TEMP/mobile-artifacts/screenshots"
           python3 -u examples/flutter/watermeter_mobile/tool/run_simulator.py --project "$RUNNER_TEMP/watermeter-mobile"
